@@ -312,6 +312,14 @@ export default function App() {
   const count = cart.reduce((sum, l) => sum + l.quantity, 0);
   return (
     <>
+      <div className="holiday-bar">
+        <Icon name="snow" size={14} />
+        <span>
+          Navidad en UnivalleShop · Regala identidad{' '}
+          <em>hecha en el campus</em>
+        </span>
+        <Icon name="snow" size={14} />
+      </div>
       <header className="site-header">
         <button
           className="brand"
@@ -324,14 +332,13 @@ export default function App() {
           </span>
         </button>
         {session && (
-          <nav aria-label="Navegación principal">
+          <nav className="main-nav" aria-label="Navegación principal">
             {(
               [
                 ['catalog', 'Explorar', 'grid'],
                 ['orders', 'Mis pedidos', 'receipt'],
-                ['profile', profile?.name.split(' ')[0] ?? 'Mi perfil', 'user'],
                 ['publish', 'Publicar', 'plus'],
-              ] as [Tab, string, 'grid' | 'receipt' | 'user' | 'plus'][]
+              ] as [Tab, string, 'grid' | 'receipt' | 'plus'][]
             ).map(([key, label, icon]) => (
               <button
                 key={key}
@@ -346,22 +353,39 @@ export default function App() {
           </nav>
         )}
         {session && (
-          <button
-            className="cart-button"
-            onClick={() => {
-              setCartNotice(null);
-              setDrawer(true);
-            }}
-          >
-            <Icon name="bag" /> Carrito{' '}
-            <span
-              key={added?.id ?? 'idle'}
-              ref={cartTarget}
-              className={added ? 'cart-count-bump' : undefined}
+          <div className="header-actions">
+            <button
+              className={
+                tab === 'profile' ? 'account-button active' : 'account-button'
+              }
+              aria-current={tab === 'profile' ? 'page' : undefined}
+              onClick={() => setTab('profile')}
+              aria-label={`Mi cuenta: ${profile?.name ?? 'Mi perfil'}`}
             >
-              {count}
-            </span>
-          </button>
+              <span className="account-avatar" aria-hidden="true">
+                {(profile?.name ?? 'U').slice(0, 1)}
+              </span>
+              <span className="account-name">
+                {profile?.name.split(' ')[0] ?? 'Mi perfil'}
+              </span>
+            </button>
+            <button
+              className="cart-button"
+              onClick={() => {
+                setCartNotice(null);
+                setDrawer(true);
+              }}
+            >
+              <Icon name="bag" /> Carrito{' '}
+              <span
+                key={added?.id ?? 'idle'}
+                ref={cartTarget}
+                className={added ? 'cart-count-bump' : undefined}
+              >
+                {count}
+              </span>
+            </button>
+          </div>
         )}
       </header>
       <main>
@@ -387,7 +411,17 @@ export default function App() {
         {tab === 'catalog' && (
           <>
             <section className="hero">
+              <div className="hero-flakes" aria-hidden="true">
+                <Icon name="snow" size={26} />
+                <Icon name="snow" size={18} />
+                <Icon name="snow" size={30} />
+                <Icon name="snow" size={16} />
+                <Icon name="snow" size={22} />
+              </div>
               <div className="hero-copy">
+                <span className="holiday-tag">
+                  <Icon name="snow" size={13} /> Especial de Navidad
+                </span>
                 <span className="eyebrow">Universidad del Valle</span>
                 <h1>
                   El mercado <em>de Univalle</em>
