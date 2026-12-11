@@ -1,4 +1,10 @@
-import { render, screen, waitFor, cleanup } from '@testing-library/react';
+import {
+  render,
+  screen,
+  waitFor,
+  cleanup,
+  within,
+} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { vi } from 'vitest';
 import App from './App';
@@ -37,6 +43,52 @@ it('comunica un fallo de API y ofrece reintentar', async () => {
   render(<App />);
   expect(await screen.findByRole('alert')).toBeTruthy();
   expect(screen.getByRole('button', { name: 'Reintentar' })).toBeTruthy();
+});
+it('muestra la foto publicada solo en el artículo al que pertenece', async () => {
+  const user = userEvent.setup();
+  const imageUrl = 'https://example.com/cuaderno.jpg';
+  const sameName = { ...product, id: 'b'.repeat(24), imageUrl: null };
+  const created = { ...product, id: 'c'.repeat(24), imageUrl };
+  request
+    .mockResolvedValueOnce([sameName])
+    .mockResolvedValueOnce(created)
+    .mockResolvedValueOnce([sameName, created]);
+  render(<App />);
+  await screen.findByText('Foto no disponible');
+  await user.click(
+    screen.getByRole('button', { name: 'Publicar' }),
+  );
+  await user.type(screen.getByLabelText('Nombre del producto'), created.name);
+  await user.type(
+    screen.getByLabelText('Precio en COP'),
+    String(created.price),
+  );
+  await user.type(
+    screen.getByLabelText('Unidades disponibles'),
+    String(created.stock),
+  );
+  await user.type(
+    screen.getByLabelText('Enlace a la foto (opcional)'),
+    imageUrl,
+  );
+  await user.tab();
+  expect(
+    screen
+      .getByAltText('Vista previa de la foto del artículo')
+      .getAttribute('src'),
+  ).toBe(imageUrl);
+  await user.click(screen.getByRole('button', { name: 'Publicar producto' }));
+  expect(request).toHaveBeenCalledWith('/products', {
+    name: created.name,
+    price: created.price,
+    stock: created.stock,
+    imageUrl,
+  });
+  const zoom = await screen.findByRole('button', {
+    name: `Ampliar foto de ${created.name}`,
+  });
+  expect(within(zoom).getByRole('img').getAttribute('src')).toBe(imageUrl);
+  expect(screen.getByText('Foto no disponible')).toBeTruthy();
 });
 it('procesa un pedido y su pago simulado con una clave estable', async () => {
   const user = userEvent.setup();
@@ -121,12 +173,8 @@ it('permite cancelar un pedido cuyo pago simulado fue rechazado', async () => {
     path.endsWith('/cancel') ? { ...order, status: 'cancelled' } : [product],
   );
   render(<App />);
-  await user.click(
-    screen.getByRole('button', { name: 'Mis pedidos' }),
-  );
-  await user.click(
-    screen.getByRole('button', { name: 'Cancelar pedido' }),
-  );
+  await user.click(screen.getByRole('button', { name: 'Mis pedidos' }));
+  await user.click(screen.getByRole('button', { name: 'Cancelar pedido' }));
   await waitFor(() =>
     expect(screen.getByText('Cancelado', { exact: true })).toBeTruthy(),
   );

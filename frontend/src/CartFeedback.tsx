@@ -9,6 +9,7 @@ export type CartNotice =
       kind: 'added';
       productId: string;
       name: string;
+      imageUrl?: string | null;
       quantity: number;
       flight?: Flight;
     }
@@ -34,7 +35,7 @@ export function flightToCart(
 
 export function CartFeedback({ notice }: { notice: CartNotice | null }) {
   const added = notice?.kind === 'added' ? notice : null;
-  const photo = added && catalogPhoto(added.name);
+  const photo = added && catalogPhoto(added);
   const flight = added?.flight;
   return (
     <>
@@ -53,7 +54,7 @@ export function CartFeedback({ notice }: { notice: CartNotice | null }) {
           }
         >
           {photo ? (
-            <img src={photo.src} alt="" />
+            <img src={photo.src} alt="" referrerPolicy="no-referrer" />
           ) : (
             <Icon name="bag" size={20} />
           )}

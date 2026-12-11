@@ -1,27 +1,36 @@
 import { useRef, useState } from 'react';
 import type { PointerEvent } from 'react';
+import { money } from './api';
+import type { Product } from './api';
 import { catalogPhoto } from './catalogPhotos';
 import { Icon } from './components';
 
-const collection = [
-  'Bolsa para el campus',
-  'Cuaderno de cálculo',
-  'Café del Valle',
-].map((name) => ({ name, photo: catalogPhoto(name)! }));
-
-export function FeaturedGallery() {
-  const [index, setIndex] = useState(0);
+export function FeaturedGallery({ products }: { products: Product[] }) {
+  const [position, setPosition] = useState(0);
+  const [broken, setBroken] = useState<Set<string>>(() => new Set());
   const gesture = useRef<{ x: number; y: number; pointer: number } | null>(
     null,
   );
+  const collection = products
+    .filter((product) => product.stock > 0)
+    .flatMap((product) => {
+      const photo = catalogPhoto(product);
+      return photo && !broken.has(photo.src) ? [{ product, photo }] : [];
+    })
+    .slice(0, 3);
+  if (!collection.length) return null;
+
+  const index = position % collection.length;
+  const featured = collection[index].product;
+  const rotates = collection.length > 1;
   const step = (direction: number) =>
-    setIndex(
+    setPosition(
       (current) =>
         (current + direction + collection.length) % collection.length,
     );
 
   function startGesture(event: PointerEvent<HTMLDivElement>) {
-    if (!event.isPrimary || event.button !== 0) return;
+    if (!rotates || !event.isPrimary || event.button !== 0) return;
     gesture.current = {
       x: event.clientX,
       y: event.clientY,
@@ -44,63 +53,66 @@ export function FeaturedGallery() {
       className="hero-feature"
       aria-label="Galería de productos destacados"
       onKeyDown={(event) => {
-        if (event.key === 'ArrowRight' || event.key === 'ArrowLeft') {
+        if (
+          rotates &&
+          (event.key === 'ArrowRight' || event.key === 'ArrowLeft')
+        ) {
           event.preventDefault();
           step(event.key === 'ArrowRight' ? 1 : -1);
         }
       }}
     >
       <div
-        className="feature-stage"
+        className={rotates ? 'feature-stage can-swipe' : 'feature-stage'}
         onPointerDown={startGesture}
         onPointerUp={finishGesture}
         onLostPointerCapture={() => {
           gesture.current = null;
         }}
       >
-        {collection.map(({ name, photo }, position) => (
+        {collection.map(({ product, photo }, frame) => (
           <img
-            key={name}
+            key={product.id}
             src={photo.src}
             alt={photo.description}
-            aria-hidden={position !== index}
-            className={position === index ? 'is-current' : ''}
-            fetchPriority={position === 0 ? 'high' : 'auto'}
+            aria-hidden={frame !== index}
+            className={frame === index ? 'is-current' : ''}
+            fetchPriority={frame === 0 ? 'high' : 'low'}
+            referrerPolicy="no-referrer"
+            onError={() =>
+              setBroken((previous) => new Set(previous).add(photo.src))
+            }
             draggable={false}
           />
         ))}
       </div>
       <figcaption>
         <div className="feature-caption">
-          <div className="feature-progress" aria-hidden="true">
-            {collection.map(({ name }, position) => (
-              <i
-                key={name}
-                className={position === index ? 'is-current' : ''}
-              />
-            ))}
-          </div>
+          <span className="feature-label">Destacado</span>
           <span aria-live="polite" aria-atomic="true">
-            <strong key={index}>{collection[index].name}</strong>
+            <strong key={featured.id}>{featured.name}</strong>
+            <span className="feature-price">{money(featured.price)}</span>
           </span>
         </div>
-        <div className="feature-controls">
-          <button
-            type="button"
-            className="feature-prev"
-            aria-label="Producto destacado anterior"
-            onClick={() => step(-1)}
-          >
-            <Icon name="arrow" size={18} />
-          </button>
-          <button
-            type="button"
-            aria-label="Producto destacado siguiente"
-            onClick={() => step(1)}
-          >
-            <Icon name="arrow" size={18} />
-          </button>
-        </div>
+        {rotates && (
+          <div className="feature-controls">
+            <button
+              type="button"
+              className="feature-prev"
+              aria-label="Producto destacado anterior"
+              onClick={() => step(-1)}
+            >
+              <Icon name="arrow" size={18} />
+            </button>
+            <button
+              type="button"
+              aria-label="Producto destacado siguiente"
+              onClick={() => step(1)}
+            >
+              <Icon name="arrow" size={18} />
+            </button>
+          </div>
+        )}
       </figcaption>
     </figure>
   );

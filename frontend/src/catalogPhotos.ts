@@ -1,8 +1,9 @@
-export type CatalogPhoto = { src: string; description: string };
+import type { Product } from './api';
 
-// The API has no photo field. Only associate reference photos with known
-// catalogue names so that new listings never inherit another item's picture.
-const photos: Record<string, CatalogPhoto> = {
+type CatalogPhoto = { src: string; description: string; reference: boolean };
+
+// Los productos anteriores a imageUrl conservan sus imágenes de referencia.
+const photos: Record<string, Omit<CatalogPhoto, 'reference'>> = {
   'bolsa para el campus': {
     src: '/catalogo/bolsa-campus.jpg',
     description: 'Bolsa de lona con el símbolo de Univalle en el frente',
@@ -38,12 +39,34 @@ const photos: Record<string, CatalogPhoto> = {
   },
 };
 
-export function catalogPhoto(name: string): CatalogPhoto | undefined {
+export function catalogPhoto({
+  name,
+  imageUrl,
+}: Pick<Product, 'name' | 'imageUrl'>): CatalogPhoto | undefined {
+  if (imageUrl === null) return undefined;
   const key = name
     .normalize('NFD')
     .replace(/\p{M}/gu, '')
     .toLowerCase()
     .trim()
     .replace(/\s+/g, ' ');
-  return Object.hasOwn(photos, key) ? photos[key] : undefined;
+  const reference = Object.hasOwn(photos, key) ? photos[key] : undefined;
+  if (reference && (imageUrl === undefined || imageUrl === reference.src))
+    return { ...reference, reference: true };
+  if (!imageUrl) return undefined;
+  return {
+    src: imageUrl,
+    description: `Foto de ${name}`,
+    reference: imageUrl.startsWith('/catalogo/'),
+  };
+}
+
+export function isPhotoUrl(value: string): boolean {
+  if (!/^https:\/\//i.test(value)) return false;
+  try {
+    const url = new URL(value);
+    return url.protocol === 'https:' && !url.username && !url.password;
+  } catch {
+    return false;
+  }
 }

@@ -2,7 +2,7 @@ import { useRef, useState } from 'react';
 import type { FormEvent, ReactNode } from 'react';
 import { api, money } from './api';
 import type { Product, Profile } from './api';
-import { catalogPhoto } from './catalogPhotos';
+import { catalogPhoto, isPhotoUrl } from './catalogPhotos';
 export type IconName =
   | 'search'
   | 'bag'
@@ -12,11 +12,17 @@ export type IconName =
   | 'plus'
   | 'check'
   | 'arrow'
-  | 'sparkles'
-  | 'heart';
+  | 'image';
 export function Icon({ name, size = 20 }: { name: IconName; size?: number }) {
   const paths: Record<IconName, ReactNode> = {
     check: <path d="m5 12 4.5 4.5L19 7" />,
+    image: (
+      <>
+        <rect x="3" y="4" width="18" height="16" rx="2.5" />
+        <circle cx="8.5" cy="9" r="1.2" />
+        <path d="m3 17 5-4 3 2 4-5 6 6" />
+      </>
+    ),
     search: (
       <>
         <circle cx="11" cy="11" r="7" />
@@ -59,15 +65,6 @@ export function Icon({ name, size = 20 }: { name: IconName; size?: number }) {
         <path d="M5 12h14M13 6l6 6-6 6" />
       </>
     ),
-    sparkles: (
-      <>
-        <path d="m12 3 1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8L12 3Z" />
-        <path d="m19 15 .8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8L19 15Z" />
-      </>
-    ),
-    heart: (
-      <path d="M20.8 8.8c0 4.2-8.8 10-8.8 10s-8.8-5.8-8.8-10A4.3 4.3 0 0 1 12 6a4.3 4.3 0 0 1 8.8 2.8Z" />
-    ),
   };
   return (
     <svg
@@ -95,11 +92,13 @@ export function ProductCard({
   onAdd: (p: Product, source: HTMLButtonElement) => void;
   addedId?: number;
 }) {
-  const photo = catalogPhoto(product.name);
+  const [failedSrc, setFailedSrc] = useState<string>();
+  const photo = catalogPhoto(product);
   const preview = useRef<HTMLDialogElement>(null);
+  const available = product.stock > 0;
   return (
     <article className="product-card">
-      {photo ? (
+      {photo && photo.src !== failedSrc ? (
         <>
           <button
             type="button"
@@ -107,7 +106,14 @@ export function ProductCard({
             aria-label={`Ampliar foto de ${product.name}`}
             onClick={() => preview.current?.showModal()}
           >
-            <img src={photo.src} alt={photo.description} loading="lazy" />
+            <img
+              src={photo.src}
+              alt={photo.description}
+              loading="lazy"
+              decoding="async"
+              referrerPolicy="no-referrer"
+              onError={() => setFailedSrc(photo.src)}
+            />
             <span className="zoom-cue" aria-hidden="true">
               <Icon name="search" size={16} />
             </span>
@@ -130,34 +136,42 @@ export function ProductCard({
                   </button>
                 </form>
               </div>
-              <img src={photo.src} alt={photo.description} loading="lazy" />
-              <small>Imagen de referencia</small>
+              <img
+                src={photo.src}
+                alt={photo.description}
+                loading="lazy"
+                referrerPolicy="no-referrer"
+              />
+              {photo.reference && <small>Imagen de referencia</small>}
             </div>
           </dialog>
         </>
       ) : (
         <div className="product-art no-photo">
-          <Icon name="bag" size={32} />
-          <span>Sin fotografía</span>
+          <Icon name="image" size={27} />
+          <span>Foto no disponible</span>
         </div>
       )}
       <div className="product-info">
-        <span className="stock-badge">
-          {product.stock > 0 ? `${product.stock} disponibles` : 'Agotado'}
-        </span>
         <h3>{product.name}</h3>
+        <span className={available ? 'stock-badge' : 'stock-badge sold-out'}>
+          {available
+            ? `${product.stock} ${product.stock === 1 ? 'disponible' : 'disponibles'}`
+            : 'Agotado'}
+        </span>
         {product.reason && <p className="reason">{product.reason}</p>}
         <div className="product-bottom">
           <strong>{money(product.price)}</strong>
           <button
             aria-label={`Agregar ${product.name}`}
             className={addedId ? 'add-button is-added' : 'add-button'}
-            disabled={!product.stock}
+            disabled={!available}
             onClick={(event) => onAdd(product, event.currentTarget)}
           >
-            <span key={addedId ?? 'ready'}>
+            <span key={addedId ?? 'ready'} aria-hidden="true">
               <Icon name={addedId ? 'check' : 'plus'} size={18} />
             </span>
+            {addedId ? 'Agregado' : 'Agregar'}
           </button>
         </div>
       </div>
@@ -261,18 +275,30 @@ export function PublishForm({
   report: (m: string) => void;
 }) {
   const [busy, setBusy] = useState(false);
+  const [imageUrl, setImageUrl] = useState('');
+  const [previewUrl, setPreviewUrl] = useState('');
+  const [failedPreview, setFailedPreview] = useState('');
+  const showPreview = previewUrl === imageUrl.trim() && isPhotoUrl(previewUrl);
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    setBusy(true);
     const form = event.currentTarget;
     const data = new FormData(form);
+    const photo = imageUrl.trim();
+    if (photo && !isPhotoUrl(photo)) {
+      report('Pega un enlace HTTPS directo a la foto del artículo.');
+      return;
+    }
+    setBusy(true);
     try {
       await api('/products', {
         name: data.get('name'),
         price: Number(data.get('price')),
         stock: Number(data.get('stock')),
+        imageUrl: photo || null,
       });
       form.reset();
+      setImageUrl('');
+      setPreviewUrl('');
       onPublished();
       report(
         'Producto publicado. El índice de búsqueda se actualiza en hasta 30 segundos.',
@@ -285,8 +311,6 @@ export function PublishForm({
   }
   return (
     <form className="panel narrow" onSubmit={submit}>
-      <h3>Comparte algo con la comunidad</h3>
-      <p>Publicación de prueba: aún no hay permisos de vendedor.</p>
       <label>
         Nombre del producto
         <input
@@ -306,6 +330,39 @@ export function PublishForm({
           <input name="stock" type="number" required min="0" step="1" />
         </label>
       </div>
+      <label>
+        Enlace a la foto (opcional)
+        <input
+          name="imageUrl"
+          type="url"
+          value={imageUrl}
+          maxLength={2048}
+          placeholder="https://"
+          aria-describedby="photo-help"
+          onChange={(event) => {
+            setImageUrl(event.target.value);
+            setFailedPreview('');
+          }}
+          onBlur={(event) => setPreviewUrl(event.target.value.trim())}
+        />
+      </label>
+      <small id="photo-help">
+        Usa un enlace HTTPS directo a una foto del artículo.
+      </small>
+      {showPreview &&
+        (failedPreview === previewUrl ? (
+          <p className="notice" role="status">
+            No pudimos mostrar la foto. Revisa el enlace.
+          </p>
+        ) : (
+          <img
+            className="publish-preview"
+            src={previewUrl}
+            alt="Vista previa de la foto del artículo"
+            referrerPolicy="no-referrer"
+            onError={() => setFailedPreview(previewUrl)}
+          />
+        ))}
       <button className="primary" disabled={busy}>
         {busy ? 'Publicando…' : 'Publicar producto'}
       </button>
