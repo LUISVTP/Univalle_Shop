@@ -2,6 +2,7 @@ import type { Connection } from 'mongoose';
 import { PreferenceRepository, UserReader } from '../domain/preferences.js';
 import type { Preferences } from '../domain/preferences.js';
 import { getJson } from './http-json.js';
+import { DomainError } from '../domain/errors.js';
 export class MongoPreferences extends PreferenceRepository {
   constructor(private readonly connection: Connection) {
     super();
@@ -28,6 +29,15 @@ export class HttpUsers extends UserReader {
     super();
   }
   async exists(userId: string) {
-    await getJson(this.url, `/users/${encodeURIComponent(userId)}`);
+    try {
+      await getJson(this.url, `/users/${encodeURIComponent(userId)}`);
+    } catch (error) {
+      if (error instanceof DomainError && error.code === 'missing')
+        throw new DomainError(
+          'missing',
+          'El perfil ya no existe en esta tienda. Recupera o crea un perfil para guardar tus intereses.',
+        );
+      throw error;
+    }
   }
 }

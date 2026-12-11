@@ -5,12 +5,18 @@ import {
   Controller,
   Get,
   Inject,
+  Param,
   Post,
 } from '@nestjs/common';
 import type { ExceptionFilter } from '@nestjs/common';
 import type { Response } from 'express';
 import { CreateProduct, ListProducts } from '../application/catalog.js';
-import { InvalidProduct, ProductNotFound } from '../domain/product.js';
+import {
+  InvalidProduct,
+  InventoryConflict,
+  ProductInventory,
+  ProductNotFound,
+} from '../domain/product.js';
 import type { Product } from '../domain/product.js';
 
 @Controller('products')
@@ -26,10 +32,38 @@ export class ProductController {
     return this.listProducts.execute();
   }
 }
-@Catch(InvalidProduct, ProductNotFound)
+@Controller('internal/inventory')
+export class InventoryController {
+  constructor(
+    @Inject(ProductInventory) private readonly inventory: ProductInventory,
+  ) {}
+  @Post(':productId/:orderId/reserve') async reserve(
+    @Param('productId') productId: string,
+    @Param('orderId') orderId: string,
+    @Body() input: { quantity: number },
+  ) {
+    await this.inventory.reserve(productId, orderId, input?.quantity);
+    return { ok: true };
+  }
+  @Post(':productId/:orderId/release') async release(
+    @Param('productId') productId: string,
+    @Param('orderId') orderId: string,
+    @Body() input: { quantity: number },
+  ) {
+    await this.inventory.release(productId, orderId, input?.quantity);
+    return { ok: true };
+  }
+}
+
+@Catch(InvalidProduct, ProductNotFound, InventoryConflict)
 export class ProductErrorFilter implements ExceptionFilter {
-  catch(error: InvalidProduct | ProductNotFound, host: ArgumentsHost) {
-    const status = error instanceof ProductNotFound ? 404 : 400;
+  catch(error: Error, host: ArgumentsHost) {
+    const status =
+      error instanceof InvalidProduct
+        ? 400
+        : error instanceof InventoryConflict
+          ? 409
+          : 404;
     host
       .switchToHttp()
       .getResponse<Response>()
