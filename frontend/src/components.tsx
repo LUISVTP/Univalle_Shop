@@ -1,52 +1,177 @@
-import { useState } from 'react';
-import type { FormEvent } from 'react';
+import { useRef, useState } from 'react';
+import type { FormEvent, ReactNode } from 'react';
 import { api, money } from './api';
 import type { Product, Profile } from './api';
+import { catalogPhoto, isPhotoUrl } from './catalogPhotos';
+export type IconName =
+  | 'search'
+  | 'bag'
+  | 'grid'
+  | 'receipt'
+  | 'user'
+  | 'plus'
+  | 'check'
+  | 'arrow'
+  | 'image';
+export function Icon({ name, size = 20 }: { name: IconName; size?: number }) {
+  const paths: Record<IconName, ReactNode> = {
+    check: <path d="m5 12 4.5 4.5L19 7" />,
+    image: (
+      <>
+        <rect x="3" y="4" width="18" height="16" rx="2.5" />
+        <circle cx="8.5" cy="9" r="1.2" />
+        <path d="m3 17 5-4 3 2 4-5 6 6" />
+      </>
+    ),
+    search: (
+      <>
+        <circle cx="11" cy="11" r="7" />
+        <path d="m20 20-4-4" />
+      </>
+    ),
+    bag: (
+      <>
+        <path d="M5 8h14l1 12H4L5 8Z" />
+        <path d="M9 8V6a3 3 0 0 1 6 0v2" />
+      </>
+    ),
+    grid: (
+      <>
+        <rect x="4" y="4" width="6" height="6" rx="1.5" />
+        <rect x="14" y="4" width="6" height="6" rx="1.5" />
+        <rect x="4" y="14" width="6" height="6" rx="1.5" />
+        <rect x="14" y="14" width="6" height="6" rx="1.5" />
+      </>
+    ),
+    receipt: (
+      <>
+        <path d="M6 3h12v18l-3-2-3 2-3-2-3 2V3Z" />
+        <path d="M9 8h6M9 12h6" />
+      </>
+    ),
+    user: (
+      <>
+        <circle cx="12" cy="8" r="3.5" />
+        <path d="M5 20a7 7 0 0 1 14 0" />
+      </>
+    ),
+    plus: (
+      <>
+        <path d="M12 5v14M5 12h14" />
+      </>
+    ),
+    arrow: (
+      <>
+        <path d="M5 12h14M13 6l6 6-6 6" />
+      </>
+    ),
+  };
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.8"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      {paths[name]}
+    </svg>
+  );
+}
+
 export function ProductCard({
   product,
   onAdd,
+  addedId,
 }: {
   product: Product;
-  onAdd: (p: Product) => void;
+  onAdd: (p: Product, source: HTMLButtonElement) => void;
+  addedId?: number;
 }) {
-  const palette =
-    ['rose', 'sage', 'sand', 'blue'][parseInt(product.id.slice(-2), 16) % 4] ??
-    'rose';
+  const [failedSrc, setFailedSrc] = useState<string>();
+  const photo = catalogPhoto(product);
+  const preview = useRef<HTMLDialogElement>(null);
+  const available = product.stock > 0;
   return (
     <article className="product-card">
-      <div className={`product-art ${palette}`} aria-hidden="true">
-        <svg viewBox="0 0 120 120" fill="none">
-          <path d="M30 40h60l7 60H23l7-60Z" fill="currentColor" opacity=".25" />
-          <path
-            d="M43 44V33a17 17 0 0 1 34 0v11M30 40h60l7 60H23l7-60Z"
-            stroke="currentColor"
-            strokeWidth="4"
-            strokeLinejoin="round"
-          />
-          <path
-            d="m47 69 10 10 20-22"
-            stroke="currentColor"
-            strokeWidth="4"
-            strokeLinecap="round"
-          />
-        </svg>
-        <span className="stock-badge">
-          {product.stock > 0 ? `${product.stock} disponibles` : 'Agotado'}
-        </span>
-      </div>
+      {photo && photo.src !== failedSrc ? (
+        <>
+          <button
+            type="button"
+            className="product-art photo-trigger"
+            aria-label={`Ampliar foto de ${product.name}`}
+            onClick={() => preview.current?.showModal()}
+          >
+            <img
+              src={photo.src}
+              alt={photo.description}
+              loading="lazy"
+              decoding="async"
+              referrerPolicy="no-referrer"
+              onError={() => setFailedSrc(photo.src)}
+            />
+            <span className="zoom-cue" aria-hidden="true">
+              <Icon name="search" size={16} />
+            </span>
+          </button>
+          <dialog
+            className="photo-dialog"
+            aria-label={`Foto de ${product.name}`}
+            ref={preview}
+            onClick={(event) => {
+              if (event.target === event.currentTarget)
+                preview.current?.close();
+            }}
+          >
+            <div className="photo-view">
+              <div className="photo-heading">
+                <h3>{product.name}</h3>
+                <form method="dialog">
+                  <button aria-label="Cerrar foto" className="close-button">
+                    ×
+                  </button>
+                </form>
+              </div>
+              <img
+                src={photo.src}
+                alt={photo.description}
+                loading="lazy"
+                referrerPolicy="no-referrer"
+              />
+              {photo.reference && <small>Imagen de referencia</small>}
+            </div>
+          </dialog>
+        </>
+      ) : (
+        <div className="product-art no-photo">
+          <Icon name="image" size={27} />
+          <span>Foto no disponible</span>
+        </div>
+      )}
       <div className="product-info">
-        <span className="eyebrow">COMUNIDAD UNIVALLE</span>
         <h3>{product.name}</h3>
+        <span className={available ? 'stock-badge' : 'stock-badge sold-out'}>
+          {available
+            ? `${product.stock} ${product.stock === 1 ? 'disponible' : 'disponibles'}`
+            : 'Agotado'}
+        </span>
         {product.reason && <p className="reason">{product.reason}</p>}
         <div className="product-bottom">
           <strong>{money(product.price)}</strong>
           <button
             aria-label={`Agregar ${product.name}`}
-            className="add-button"
-            disabled={!product.stock}
-            onClick={() => onAdd(product)}
+            className={addedId ? 'add-button is-added' : 'add-button'}
+            disabled={!available}
+            onClick={(event) => onAdd(product, event.currentTarget)}
           >
-            +
+            <span key={addedId ?? 'ready'} aria-hidden="true">
+              <Icon name={addedId ? 'check' : 'plus'} size={18} />
+            </span>
+            {addedId ? 'Agregado' : 'Agregar'}
           </button>
         </div>
       </div>
@@ -150,18 +275,30 @@ export function PublishForm({
   report: (m: string) => void;
 }) {
   const [busy, setBusy] = useState(false);
+  const [imageUrl, setImageUrl] = useState('');
+  const [previewUrl, setPreviewUrl] = useState('');
+  const [failedPreview, setFailedPreview] = useState('');
+  const showPreview = previewUrl === imageUrl.trim() && isPhotoUrl(previewUrl);
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    setBusy(true);
     const form = event.currentTarget;
     const data = new FormData(form);
+    const photo = imageUrl.trim();
+    if (photo && !isPhotoUrl(photo)) {
+      report('Pega un enlace HTTPS directo a la foto del artículo.');
+      return;
+    }
+    setBusy(true);
     try {
       await api('/products', {
         name: data.get('name'),
         price: Number(data.get('price')),
         stock: Number(data.get('stock')),
+        imageUrl: photo || null,
       });
       form.reset();
+      setImageUrl('');
+      setPreviewUrl('');
       onPublished();
       report(
         'Producto publicado. El índice de búsqueda se actualiza en hasta 30 segundos.',
@@ -174,8 +311,6 @@ export function PublishForm({
   }
   return (
     <form className="panel narrow" onSubmit={submit}>
-      <h3>Comparte algo con la comunidad</h3>
-      <p>Publicación de prueba: aún no hay permisos de vendedor.</p>
       <label>
         Nombre del producto
         <input
@@ -195,6 +330,39 @@ export function PublishForm({
           <input name="stock" type="number" required min="0" step="1" />
         </label>
       </div>
+      <label>
+        Enlace a la foto (opcional)
+        <input
+          name="imageUrl"
+          type="url"
+          value={imageUrl}
+          maxLength={2048}
+          placeholder="https://"
+          aria-describedby="photo-help"
+          onChange={(event) => {
+            setImageUrl(event.target.value);
+            setFailedPreview('');
+          }}
+          onBlur={(event) => setPreviewUrl(event.target.value.trim())}
+        />
+      </label>
+      <small id="photo-help">
+        Usa un enlace HTTPS directo a una foto del artículo.
+      </small>
+      {showPreview &&
+        (failedPreview === previewUrl ? (
+          <p className="notice" role="status">
+            No pudimos mostrar la foto. Revisa el enlace.
+          </p>
+        ) : (
+          <img
+            className="publish-preview"
+            src={previewUrl}
+            alt="Vista previa de la foto del artículo"
+            referrerPolicy="no-referrer"
+            onError={() => setFailedPreview(previewUrl)}
+          />
+        ))}
       <button className="primary" disabled={busy}>
         {busy ? 'Publicando…' : 'Publicar producto'}
       </button>

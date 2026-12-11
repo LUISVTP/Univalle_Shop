@@ -9,6 +9,7 @@ export class ProductDocument {
   @Prop({ required: true }) name: string;
   @Prop({ required: true, min: 0 }) price: number;
   @Prop({ required: true, min: 0 }) stock: number;
+  @Prop({ type: String }) imageUrl?: string | null;
 }
 export const ProductSchema = SchemaFactory.createForClass(ProductDocument);
 
@@ -30,6 +31,7 @@ export class ProductMongoAdapter
       name: saved.name,
       price: saved.price,
       stock: saved.stock,
+      imageUrl: saved.imageUrl,
     };
   }
   async find(id: string): Promise<Product | null> {
@@ -40,6 +42,7 @@ export class ProductMongoAdapter
           name: row.name,
           price: row.price,
           stock: row.stock,
+          imageUrl: row.imageUrl,
         }
       : null;
   }
@@ -55,6 +58,7 @@ export class ProductMongoAdapter
       name: row.name,
       price: row.price,
       stock: row.stock,
+      imageUrl: row.imageUrl,
     }));
   }
 }

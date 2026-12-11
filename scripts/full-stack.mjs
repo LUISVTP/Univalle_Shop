@@ -104,14 +104,31 @@ try {
   const fromWeb=(path,method='GET',body)=>call(webUrl,path,method,body);
   const userResult=await fromWeb('/api/users','POST',{name:'Comunidad Univalle',email:`demo${Date.now()}@correounivalle.edu.co`,password:crypto.randomUUID()});
   assert.equal(userResult.status,201);const user=userResult.body;
-  const samples=[['Cuaderno de cálculo',12500,12],['Café del Valle',18000,8],['Libro de programación',42000,4],['Bolsa para el campus',24000,9],['Kit de dibujo',32000,5],['Café agotado',5000,0],['Agenda universitaria',21000,7],['Cuaderno cuadriculado',9500,15]];
+  const samples=[
+    ['Cuaderno de cálculo',12500,12,'cuaderno-calculo'],
+    ['Café del Valle',18000,8,'cafe-valle'],
+    ['Libro de programación',42000,4,'libro-programacion'],
+    ['Bolsa para el campus',24000,9,'bolsa-campus'],
+    ['Kit de dibujo',32000,5,'kit-dibujo'],
+    ['Café agotado',5000,0,'cafe-tinto'],
+    ['Agenda universitaria',21000,7,'agenda'],
+    ['Cuaderno cuadriculado',9500,15,'cuaderno-cuadriculado'],
+  ];
   const products=[];
-  for (const [name,price,stock] of samples) {const result=await fromWeb('/api/products','POST',{name,price,stock});assert.equal(result.status,201);products.push(result.body);}
-  assert.equal((await fromWeb('/api/products')).body.length,8);
+  for (const [name,price,stock,photo] of samples) {
+    const imageUrl=`/catalogo/${photo}.jpg`;
+    const result=await fromWeb('/api/products','POST',{name,price,stock,imageUrl});
+    assert.equal(result.status,201);
+    assert.equal(result.body.imageUrl,imageUrl);
+    assert.ok((await fetch(`${webUrl}${imageUrl}`)).headers.get('content-type').includes('image/jpeg'));
+    products.push(result.body);
+  }
+  assert.deepEqual((await fromWeb('/api/products')).body,products);
   assert.ok((await fetch(webUrl)).headers.get('content-type').includes('text/html'));
   console.log('PASS frontend proxy + users + catalog: real HTTP and MongoDB');
   const found=await fromWeb('/api/search?q=C%C3%81LCULO&maxPrice=13000');
   assert.equal(found.status,200);assert.equal(found.body.items.length,1);assert.equal(found.body.items[0].id,products[0].id);
+  assert.equal(found.body.items[0].imageUrl,products[0].imageUrl);
   assert.equal((await fromWeb('/api/search?q=.*')).body.count,0);
   assert.equal((await fromWeb('/api/search?maxPrice=invalid')).status,400);
   assert.equal((await fromWeb('/api/search?q=a&q=b')).status,400);
@@ -120,6 +137,7 @@ try {
   const suggested=await fromWeb(`/api/recommendations/${user.id}`);
   assert.equal(suggested.status,200);assert.deepEqual(suggested.body.preferences.keywords,['cafe']);
   assert.equal(suggested.body.items[0].id,products[1].id);assert.ok(suggested.body.items.every(p=>p.stock>0));
+  assert.equal(suggested.body.items[0].imageUrl,products[1].imageUrl);
   assert.equal((await fromWeb(`/api/recommendations/${'f'.repeat(24)}`)).status,404);
   console.log('PASS recommendations: persisted preferences, ranking, stock and missing user');
   const created=await fromWeb('/api/orders','POST',{userId:user.id,productId:products[0].id,quantity:2});

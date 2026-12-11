@@ -1,10 +1,13 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { api, money } from './api';
 import type { Product, Profile, Order, Payment } from './api';
 import { addToCart, cartTotal, load } from './cart';
 import type { CartLine } from './cart';
-import { ProductCard, ProfileForm, PublishForm } from './components';
+import { Icon, ProductCard, ProfileForm, PublishForm } from './components';
+import { FeaturedGallery } from './FeaturedGallery';
+import { CartFeedback, flightToCart } from './CartFeedback';
+import type { CartNotice } from './CartFeedback';
 type Receipt = { order: Order; payment?: Payment };
 type Tab = 'catalog' | 'orders' | 'profile' | 'publish';
 export default function App() {
@@ -16,7 +19,8 @@ export default function App() {
   const [receipts, setReceipts] = useState<Receipt[]>(() =>
     load('uv-receipts', []),
   );
-  const [products, setProducts] = useState<Product[]>([]);
+  const [catalog, setCatalog] = useState<Product[]>([]);
+  const [results, setResults] = useState<Product[] | null>(null);
   const [recommendations, setRecommendations] = useState<Product[]>([]);
   const [keywords, setKeywords] = useState('');
   const [query, setQuery] = useState('');
@@ -26,7 +30,20 @@ export default function App() {
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [drawer, setDrawer] = useState(false);
-  const [searchActive, setSearchActive] = useState(false);
+  const [cartNotice, setCartNotice] = useState<CartNotice | null>(null);
+  const cartTarget = useRef<HTMLSpanElement>(null);
+  const noticeId = useRef(0);
+  const added = cartNotice?.kind === 'added' ? cartNotice : null;
+  const searchActive = results !== null;
+  const products = results ?? catalog;
+  useEffect(() => {
+    if (!cartNotice) return;
+    const timer = window.setTimeout(
+      () => setCartNotice(null),
+      cartNotice.kind === 'added' ? 3000 : 6000,
+    );
+    return () => window.clearTimeout(timer);
+  }, [cartNotice]);
   useEffect(() => {
     localStorage.setItem('uv-profile', JSON.stringify(profile));
   }, [profile]);
@@ -39,7 +56,7 @@ export default function App() {
   useEffect(() => {
     const c = new AbortController();
     void api<Product[]>('/products', undefined, c.signal)
-      .then(setProducts)
+      .then(setCatalog)
       .catch((e) => {
         if (!c.signal.aborted) setError(e.message);
       })
@@ -71,8 +88,8 @@ export default function App() {
     setLoading(true);
     setError('');
     try {
-      setProducts(await api<Product[]>('/products'));
-      setSearchActive(false);
+      setCatalog(await api<Product[]>('/products'));
+      setResults(null);
       setQuery('');
       setMaxPrice('');
     } catch (e) {
@@ -89,20 +106,34 @@ export default function App() {
       const params = new URLSearchParams({ q: query });
       if (maxPrice) params.set('maxPrice', maxPrice);
       const result = await api<{ items: Product[] }>(`/search?${params}`);
-      setProducts(result.items);
-      setSearchActive(true);
+      setResults(result.items);
     } catch (e) {
       setError((e as Error).message);
     } finally {
       setLoading(false);
     }
   }
-  function add(product: Product) {
+  function add(product: Product, source: HTMLButtonElement) {
+    const id = ++noticeId.current;
+    setMessage('');
     try {
-      setCart(addToCart(cart, product));
-      setMessage(`${product.name} agregado a tu carrito.`);
+      const next = addToCart(cart, product);
+      if (next === cart) return;
+      const quantity = next.find(
+        (line) => line.product.id === product.id,
+      )!.quantity;
+      setCart(next);
+      setCartNotice({
+        id,
+        kind: 'added',
+        productId: product.id,
+        name: product.name,
+        imageUrl: product.imageUrl,
+        quantity,
+        flight: flightToCart(source, cartTarget.current),
+      });
     } catch (e) {
-      setMessage((e as Error).message);
+      setCartNotice({ id, kind: 'error', message: (e as Error).message });
     }
   }
   function remember(order: Order, payment?: Payment) {
@@ -220,44 +251,52 @@ export default function App() {
   const count = cart.reduce((sum, l) => sum + l.quantity, 0);
   return (
     <>
-      <div className="top-strip">
-        Hecho para nuestra comunidad · Proyecto académico de la Universidad del
-        Valle
-      </div>
       <header className="site-header">
         <button
           className="brand"
           onClick={() => setTab('catalog')}
           aria-label="UnivalleShop inicio"
         >
-          <span className="brand-mark">
-            U<span>v</span>
-          </span>
+          <img className="brand-mark" src="/univalle-mark.svg" alt="" />
           <span>
             Univalle<span className="brand-light">Shop</span>
-            <small>EL MERCADO DE NUESTRA COMUNIDAD</small>
           </span>
         </button>
         <nav aria-label="Navegación principal">
           {(
             [
-              ['catalog', 'Explorar'],
-              ['orders', 'Mis pedidos'],
-              ['profile', profile?.name.split(' ')[0] ?? 'Mi perfil'],
-              ['publish', 'Publicar'],
-            ] as [Tab, string][]
-          ).map(([key, label]) => (
+              ['catalog', 'Explorar', 'grid'],
+              ['orders', 'Mis pedidos', 'receipt'],
+              ['profile', profile?.name.split(' ')[0] ?? 'Mi perfil', 'user'],
+              ['publish', 'Publicar', 'plus'],
+            ] as [Tab, string, 'grid' | 'receipt' | 'user' | 'plus'][]
+          ).map(([key, label, icon]) => (
             <button
               key={key}
               className={tab === key ? 'active' : ''}
+              aria-current={tab === key ? 'page' : undefined}
               onClick={() => setTab(key)}
             >
-              {label}
+              <Icon name={icon} />
+              <span>{label}</span>
             </button>
           ))}
         </nav>
-        <button className="cart-button" onClick={() => setDrawer(true)}>
-          Carrito <span>{count}</span>
+        <button
+          className="cart-button"
+          onClick={() => {
+            setCartNotice(null);
+            setDrawer(true);
+          }}
+        >
+          <Icon name="bag" /> Carrito{' '}
+          <span
+            key={added?.id ?? 'idle'}
+            ref={cartTarget}
+            className={added ? 'cart-count-bump' : undefined}
+          >
+            {count}
+          </span>
         </button>
       </header>
       <main>
@@ -272,86 +311,57 @@ export default function App() {
         {tab === 'catalog' && (
           <>
             <section className="hero">
-              <div>
-                <span className="eyebrow">CERCA DE TI. ENTRE NOSOTROS.</span>
+              <div className="hero-copy">
+                <span className="eyebrow">Universidad del Valle</span>
                 <h1>
-                  Tu comunidad.
-                  <br />
-                  Tu próximo hallazgo.
+                  El mercado <em>de Univalle</em>
                 </h1>
                 <p>
-                  Encuentra lo que necesitas y comparte lo que tienes.
-                  <br />
-                  El punto de encuentro para comprar en Univalle.
+                  Encuentra artículos para el campus y vende los que ya no usas
+                  a la comunidad universitaria.
                 </p>
                 <a className="primary" href="#catalogo">
-                  Explorar productos <span>↗</span>
+                  Ver catálogo <Icon name="arrow" size={17} />
                 </a>
-                <div className="hero-note">
-                  <span className="tiny-dot" /> Una comunidad, muchas
-                  posibilidades
-                </div>
               </div>
-              <div className="hero-visual" aria-hidden="true">
-                <div className="orbit" />
-                <div className="hero-card">
-                  <span>UnivalleShop</span>
-                  <svg viewBox="0 0 140 140" fill="none">
-                    <path d="M35 50h70l8 70H27l8-70Z" fill="#fff7ed" />
-                    <path
-                      d="M50 53V38a20 20 0 0 1 40 0v15"
-                      stroke="#fff7ed"
-                      strokeWidth="7"
-                    />
-                    <path
-                      d="m52 82 12 12 25-27"
-                      stroke="#b82335"
-                      strokeWidth="6"
-                      strokeLinecap="round"
-                    />
-                  </svg>
-                  <small>DE LA U, PARA TI.</small>
-                </div>
-                <span className="floating-tag tag-one">
-                  ↗ Conexiones que suman
-                </span>
-                <span className="floating-tag tag-two">
-                  ● Comunidad Univalle
-                </span>
-              </div>
+              <FeaturedGallery products={catalog} />
             </section>
             <section id="catalogo" className="catalog-section">
               <div className="section-title">
                 <div>
-                  <span className="eyebrow">DESCUBRE EL MERCADO</span>
                   <h2>
-                    {searchActive
-                      ? 'Resultados de búsqueda'
-                      : 'Encuentra tu próximo favorito'}
+                    {searchActive ? 'Resultados de búsqueda' : 'Catálogo'}
                   </h2>
                 </div>
-                <span className="count-label">{products.length} productos</span>
+                {!loading && !error && (
+                  <span className="count-label">
+                    {products.length}{' '}
+                    {products.length === 1 ? 'producto' : 'productos'}
+                  </span>
+                )}
               </div>
               <form className="search-bar" onSubmit={search}>
                 <label className="search-input">
-                  <span aria-hidden="true">⌕</span>
+                  <span aria-hidden="true">
+                    <Icon name="search" />
+                  </span>
                   <input
                     aria-label="Buscar productos"
                     value={query}
                     onChange={(e) => setQuery(e.target.value)}
-                    placeholder="¿Qué estás buscando hoy?"
+                    placeholder="Buscar por nombre"
                     maxLength={100}
                   />
                 </label>
                 <label className="price-input">
-                  <span>Hasta COP</span>
+                  <span>COP</span>
                   <input
                     aria-label="Precio máximo"
                     type="number"
                     min="0"
                     value={maxPrice}
                     onChange={(e) => setMaxPrice(e.target.value)}
-                    placeholder="Sin límite"
+                    placeholder="Precio máximo"
                   />
                 </label>
                 <button className="primary" disabled={loading}>
@@ -382,7 +392,12 @@ export default function App() {
               ) : products.length ? (
                 <div className="product-grid">
                   {products.map((p) => (
-                    <ProductCard key={p.id} product={p} onAdd={add} />
+                    <ProductCard
+                      key={p.id}
+                      product={p}
+                      onAdd={add}
+                      addedId={added?.productId === p.id ? added.id : undefined}
+                    />
                   ))}
                 </div>
               ) : (
@@ -390,7 +405,7 @@ export default function App() {
                   <h3>
                     {searchActive
                       ? 'No encontramos coincidencias'
-                      : 'Nuestro mercado está por comenzar'}
+                      : 'Aún no hay productos'}
                   </h3>
                   <p>
                     {searchActive
@@ -411,10 +426,7 @@ export default function App() {
             {recommendations.length > 0 && (
               <section>
                 <div className="section-title">
-                  <div>
-                    <span className="eyebrow">UNA SELECCIÓN PARA TI</span>
-                    <h2>Tal vez te gusten</h2>
-                  </div>
+                  <h2>Recomendados para ti</h2>
                   <button
                     className="text-button"
                     onClick={() => setTab('profile')}
@@ -424,23 +436,16 @@ export default function App() {
                 </div>
                 <div className="product-grid">
                   {recommendations.map((p) => (
-                    <ProductCard key={p.id} product={p} onAdd={add} />
+                    <ProductCard
+                      key={p.id}
+                      product={p}
+                      onAdd={add}
+                      addedId={added?.productId === p.id ? added.id : undefined}
+                    />
                   ))}
                 </div>
               </section>
             )}
-            <section className="community-banner">
-              <span className="community-symbol">↗</span>
-              <div>
-                <h2>Lo mejor de la U es su gente.</h2>
-                <p>
-                  Un espacio para encontrarnos, compartir y hacer comunidad.
-                </p>
-              </div>
-              <button className="secondary" onClick={() => setTab('profile')}>
-                {profile ? 'Ver mi perfil' : 'Ser parte'}
-              </button>
-            </section>
           </>
         )}
         {tab === 'profile' && (
@@ -500,7 +505,6 @@ export default function App() {
         )}
         {tab === 'publish' && (
           <section>
-            <span className="eyebrow">DALE UN LUGAR EN EL MERCADO</span>
             <h1 className="page-title">Publicar un producto</h1>
             <PublishForm
               report={setMessage}
@@ -584,12 +588,11 @@ export default function App() {
         )}
       </main>
       <footer>
-        <div className="footer-brand">
-          UnivalleShop<span>De la U, para ti.</span>
-        </div>
+        <div className="footer-brand">UnivalleShop</div>
         <p>Proyecto académico · Desarrollo de Software 3</p>
         <small>Demostración: pagos simulados, sin cobros reales.</small>
       </footer>
+      <CartFeedback notice={cartNotice} />
       {drawer && (
         <div
           className="drawer-overlay"

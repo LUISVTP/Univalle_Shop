@@ -41,11 +41,12 @@ export class MongoSearchIndex extends SearchIndex {
       .sort({ name: 1, id: 1 })
       .limit(100)
       .toArray();
-    return rows.map(({ id, name, price, stock }) => ({
+    return rows.map(({ id, name, price, stock, imageUrl }) => ({
       id,
       name,
       price,
       stock,
+      imageUrl,
     }));
   }
 }
