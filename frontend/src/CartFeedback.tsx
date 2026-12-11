@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import type { CSSProperties } from 'react';
 import { Icon } from './components';
 import { catalogPhoto } from './catalogPhotos';
@@ -34,6 +35,7 @@ export function flightToCart(
 }
 
 export function CartFeedback({ notice }: { notice: CartNotice | null }) {
+  const [failedFlightId, setFailedFlightId] = useState<number>();
   const added = notice?.kind === 'added' ? notice : null;
   const photo = added && catalogPhoto(added);
   const flight = added?.flight;
@@ -53,8 +55,13 @@ export function CartFeedback({ notice }: { notice: CartNotice | null }) {
             } as CSSProperties
           }
         >
-          {photo ? (
-            <img src={photo.src} alt="" referrerPolicy="no-referrer" />
+          {photo && failedFlightId !== added.id ? (
+            <img
+              src={photo.src}
+              alt=""
+              referrerPolicy="no-referrer"
+              onError={() => setFailedFlightId(added.id)}
+            />
           ) : (
             <Icon name="bag" size={20} />
           )}
