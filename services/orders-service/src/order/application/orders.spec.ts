@@ -2,6 +2,7 @@ import {
   CancelOrder,
   CreateOrder,
   GetOrder,
+  GetUserOrders,
   RebuildOrder,
   RelayOutbox,
 } from './orders.js';
@@ -24,7 +25,11 @@ describe('Orders: comandos, eventos, consultas y outbox', () => {
   const append = vi.fn(async (event: OrderEvent) => {
     events.push(event);
   });
-  const store = { append, load: vi.fn(async () => events) };
+  const store = {
+    append,
+    load: vi.fn(async () => events),
+    loadUser: vi.fn(async () => events),
+  };
   const facts = {
     userExists: vi.fn(async () => {}),
     product: vi.fn(async () => product),
@@ -96,9 +101,43 @@ describe('Orders: comandos, eventos, consultas y outbox', () => {
   it('consulta solamente el modelo de lectura', async () => {
     const state = await create.execute(input);
     const find = vi.fn(async () => state);
-    const views = { find, project: vi.fn(), rebuild: vi.fn() };
-    expect(await new GetOrder(views).execute(state.id)).toEqual(state);
+    const views = {
+      find,
+      findByUser: vi.fn(async () => [state]),
+      project: vi.fn(),
+      rebuild: vi.fn(),
+    };
+    expect(await new GetOrder(views, store).execute(state.id)).toEqual(state);
     expect(store.load).not.toHaveBeenCalled();
+  });
+  it('reconstruye una consulta puntual si la proyección está pendiente', async () => {
+    const state = await create.execute(input);
+    const rebuild = vi.fn(async () => {});
+    const views = {
+      find: vi.fn(async () => null),
+      findByUser: vi.fn(async () => []),
+      project: vi.fn(),
+      rebuild,
+    };
+    expect(await new GetOrder(views, store).execute(state.id)).toEqual(state);
+    expect(rebuild).toHaveBeenCalledWith(state);
+  });
+  it('lista los pedidos del usuario desde el modelo de lectura', async () => {
+    const state = await create.execute(input);
+    const findByUser = vi.fn(async () => [state]);
+    const views = {
+      find: vi.fn(),
+      findByUser,
+      project: vi.fn(),
+      rebuild: vi.fn(),
+    };
+    expect(
+      await new GetUserOrders(views, store).execute(input.userId),
+    ).toEqual([state]);
+    expect(findByUser).toHaveBeenCalledWith(input.userId);
+    await expect(
+      new GetUserOrders(views, store).execute('invalido'),
+    ).rejects.toBeInstanceOf(InvalidOrder);
   });
   it('reconstruye proyección desde eventos sin llamar a otros servicios', async () => {
     const state = await create.execute(input);
@@ -106,6 +145,7 @@ describe('Orders: comandos, eventos, consultas y outbox', () => {
     const rebuild = vi.fn(async () => {});
     await new RebuildOrder(store, {
       find: vi.fn(),
+      findByUser: vi.fn(async () => []),
       project: vi.fn(),
       rebuild,
     }).execute(state.id);

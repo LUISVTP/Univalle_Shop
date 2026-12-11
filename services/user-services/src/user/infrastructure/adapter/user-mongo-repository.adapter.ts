@@ -5,12 +5,13 @@ import { InjectModel } from '@nestjs/mongoose';
 import { Model } from 'mongoose';
 import { User } from '../../domain/entities/user.entity.js';
 import { UserRepository } from '../../domain/port/repositories/user.repository.js';
+import { UserCredentialsRepository } from '../../domain/port/repositories/user-credentials.repository.js';
 import { EmailAlreadyExists } from '../../domain/errors.js';
 import { UserDocument, UserHydratedDocument } from '../schemas/user.schema.js';
 
 @Injectable()
 export class UserMongoRepositoryAdapter
-  implements UserRepository, UserReader, OnModuleInit
+  implements UserRepository, UserReader, UserCredentialsRepository, OnModuleInit
 {
   constructor(
     @InjectModel(UserDocument.name)
@@ -34,6 +35,23 @@ export class UserMongoRepositoryAdapter
           email: user.email,
           createdAt: user.createdAt,
         }
+      : null;
+  }
+
+  async findByEmail(email: string): Promise<User | null> {
+    const user = await this.userModel
+      .findOne({ email })
+      .select('name email passwordHash createdAt')
+      .lean()
+      .exec();
+    return user
+      ? new User(
+          user.name,
+          user.email,
+          user.passwordHash,
+          user._id.toString(),
+          user.createdAt,
+        )
       : null;
   }
 

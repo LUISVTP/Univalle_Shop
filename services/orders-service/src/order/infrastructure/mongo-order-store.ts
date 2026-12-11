@@ -42,6 +42,11 @@ export class MongoOrderStore implements OrderEventStore, Outbox, OnModuleInit {
       aggregateId: 1,
       version: 1,
     });
+    await this.events.createIndex({
+      'event.data.userId': 1,
+      aggregateId: 1,
+      version: 1,
+    });
   }
   async append(event: OrderEvent) {
     try {
@@ -65,6 +70,14 @@ export class MongoOrderStore implements OrderEventStore, Outbox, OnModuleInit {
     const rows = await this.events
       .find({ aggregateId: id })
       .sort({ version: 1 })
+      .toArray();
+    return rows.map((row) => row.event);
+  }
+  async loadUser(userId: string): Promise<OrderEvent[]> {
+    const rows = await this.events
+      .find({ 'event.data.userId': userId })
+      .sort({ aggregateId: 1, version: 1 })
+      .limit(1000)
       .toArray();
     return rows.map((row) => row.event);
   }
@@ -97,6 +110,14 @@ export class MongoOrderViews extends OrderViews {
       { projection: { _id: 0 } },
     );
     return record as OrderState | null;
+  }
+  async findByUser(userId: string): Promise<OrderState[]> {
+    const records = await this.views
+      .find({ userId }, { projection: { _id: 0 } })
+      .sort({ createdAt: -1 })
+      .limit(100)
+      .toArray();
+    return records as OrderState[];
   }
   async project(event: OrderEvent) {
     // Duplicados ya aplicados no vuelven a producir efectos.

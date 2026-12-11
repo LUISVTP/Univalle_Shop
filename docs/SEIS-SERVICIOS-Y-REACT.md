@@ -14,7 +14,7 @@ node scripts/full-stack.mjs
 
 El primer comando instala dependencias de siete aplicaciones backend y React, revisa arquitectura, compila, comprueba tipos, ejecuta pruebas y lint del backend. La integración `--smoke` usa siete aplicaciones reales, seis procesos MongoDB independientes y el proxy Vite; se detiene y limpia sus bases temporales al finalizar.
 
-Sin `--smoke`, la demo permanece activa: **React http://127.0.0.1:3207**, Gateway http://127.0.0.1:3200 y servicios 3201–3206. Crea ocho productos y un usuario temporal; imprime su ID para recuperarlo en Mi perfil. También se puede registrar otro perfil. Los datos de Mongo se eliminan al terminar con Ctrl+C. El carrito y los comprobantes permanecen en localStorage; al recrear las bases utiliza Cambiar de perfil para limpiar las referencias antiguas del navegador.
+Sin `--smoke`, la demo permanece activa: **React http://127.0.0.1:3207**, Gateway http://127.0.0.1:3200 y servicios 3201–3206. Crea ocho productos y un usuario temporal; imprime el correo y la contraseña para iniciar sesión. También se puede registrar otra cuenta institucional. Los datos de Mongo se eliminan al terminar con Ctrl+C. El carrito y los comprobantes permanecen en localStorage; al recrear las bases usa Cerrar sesión para limpiar la sesión anterior.
 
 Esta demo no arranca Kafka/RabbitMQ. Conserva el outbox de pedidos pendiente si no se define `KAFKA_BROKERS`. El frontend consulta el historial de eventos para leer un pedido sin depender de su proyección. Para demostrar publicación asíncrona, CQRS y agregación utiliza el stack con broker y las pruebas de `ENTREGA-1-PATRONES.md`.
 
@@ -77,18 +77,18 @@ SOLID: controladores, reglas y persistencia tienen responsabilidades separadas; 
 
 ## Recorrido de exposición
 
-1. Arrancar `node scripts/full-stack.mjs`; abrir React y mostrar catálogo, búsqueda con acentos y filtro por precio.
-2. Recuperar el ID impreso en Mi perfil; guardar intereses como `café, cálculo`. Volver a Explorar y observar sugerencias explicadas.
-3. Agregar un producto al carrito, ajustar cantidad y confirmar compra simulada. Mostrar comprobante y consultar estado.
-4. Mostrar `POST /api/payments` repetido en Postman con la misma clave y el mismo ID de transacción. Otra clave para ese pedido produce 409.
-5. Ejecutar `node scripts/full-stack.mjs --smoke` por separado al finalizar la demo: muestra búsqueda, preferencias, importe autoritativo, concurrencia, cancelación y persistencia independiente.
+1. Arrancar `node scripts/full-stack.mjs`; abrir React, iniciar sesión con las credenciales impresas por el script y mostrar catálogo, búsqueda con acentos y filtro por precio.
+2. En Mi perfil guardar intereses como `café, cálculo`. Volver a Explorar y observar sugerencias explicadas. Cerrar sesión y comprobar que la tienda vuelve a pedir credenciales.
+3. Agregar un producto al carrito, ajustar cantidad y confirmar compra simulada. En Mis pedidos consultar el seguimiento y mostrar la línea de tiempo del event store.
+4. Mostrar `POST /api/payments` repetido en Postman con la misma clave y el mismo ID de transacción. Otra clave para ese pedido produce 409. Sin token, las rutas de pedidos y pagos responden 401.
+5. Ejecutar `node scripts/full-stack.mjs --smoke` por separado al finalizar la demo: muestra login, rutas protegidas, aislamiento por dueño, búsqueda, preferencias, importe autoritativo, concurrencia, cancelación y persistencia independiente.
 6. Enseñar puertos, caso de uso, adaptador y provider de Nest con el ejemplo anterior. Mostrar los resultados de `verify.mjs` y los jobs de GitHub Actions.
 
 ## Límites reales
 
 - Pagos son simulados: `SIMULATED_PAYMENT_OUTCOME=declined` permite probar rechazos. No hay tarjetas, cobros, reembolsos, webhooks ni conciliación. Cada pedido admite una transacción; un rechazo no crea nuevos intentos.
-- Perfil recuperado por ID no es autenticación. Faltan login, verificación de correo, roles y autorización. Estas APIs y el frontend son para una demo local, no para usuarios reales.
-- El carrito está en el navegador y cada línea crea un pedido independiente. Comprobantes locales no equivalen a historial por usuario en el servidor. No hay reserva/descuento de inventario ni checkout transaccional del carrito.
+- La sesión usa tokens HS256 con correo institucional y el Gateway autoriza por dueño del pedido. Faltan verificación de correo con proveedor real, roles, refresh tokens y revocación. El token se guarda en localStorage, aceptable para la demo pero no ideal para producción.
+- El carrito está en el navegador y cada línea crea un pedido independiente. El servidor ya conserva el historial de pedidos por usuario; los comprobantes de pago siguen siendo locales. No hay reserva/descuento de inventario ni checkout transaccional del carrito.
 - Pagos consulta si el pedido está cancelado antes de registrar la simulación, pero no coordina de forma atómica cancelación y pago entre servicios. El backend todavía permite cancelar por API un pedido con un comprobante; faltan las reglas de una saga de compra y reembolso. React no ofrece esa cancelación después de un pago aprobado; permite cancelar pedidos con pagos rechazados.
 - Recomendaciones usa reglas explicables basadas en palabras, no aprendizaje automático. Búsqueda sincroniza como máximo los primeros 100 productos del catálogo actual; faltan paginación y sincronización por eventos para escalar o manejar edición/eliminación concurrentes.
 - React es una aplicación única modular; no se implementó composición de microfrontends independientes.

@@ -40,7 +40,7 @@ docker compose exec users-mongo mongosh users --quiet --eval 'db.users.countDocu
 docker compose exec users-mongo mongosh users --quiet --eval 'db.users.getIndexes()'
 ```
 
-Explica que Mongo impone la unicidad de correo y el caso de uso normaliza antes de guardar. La contraseña se transforma con scrypt y sal aleatoria. No existe login aún.
+Explica que Mongo impone la unicidad de correo y el caso de uso normaliza antes de guardar. La contraseña se transforma con scrypt y sal aleatoria. El login se prueba con `POST /api/auth/login`; devuelve un token firmado que el Gateway valida en cada ruta protegida.
 
 ## Catálogo y base independiente
 
@@ -105,5 +105,5 @@ La primera ejecución requiere dependencias; usa `node scripts/verify.mjs --inst
 - **¿Quién decide qué implementación se usa?** El módulo Nest en la infraestructura de composición, por proveedores.
 - **¿Qué pasa con dos registros simultáneos?** La normalización y el índice único impiden dos correos iguales; uno devuelve 201 y el otro 409. Hay una comprobación automatizada con Mongo real.
 - **¿Por qué separar bases?** Cada servicio controla su esquema, conexión, almacenamiento y ciclo de vida. El otro debe comunicarse por API, no leer colecciones ajenas.
-- **¿Ya es una tienda exclusiva de la Universidad?** Aún falta comprobar el control del correo e implementar login/permisos. El primer avance establece arquitectura y registro con política de dominio configurable.
+- **¿Ya es una tienda exclusiva de la Universidad?** El registro y el login exigen un correo del dominio configurado, y el Gateway valida la sesión y la propiedad de pedidos y pagos. La verificación del buzón con un proveedor de correo, los roles y la recuperación de contraseña siguen pendientes.
 - **¿Qué se verificó realmente?** Consulta `VERIFICACION.md`; distingue compilación, tests con dobles, integración real y Docker pendiente.

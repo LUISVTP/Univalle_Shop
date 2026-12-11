@@ -24,6 +24,8 @@ services:
       PORT: 3000
       MONGODB_URI: mongodb://users-mongo:27017/users
       ALLOWED_EMAIL_DOMAIN: ${ALLOWED_EMAIL_DOMAIN:-correounivalle.edu.co}
+      AUTH_SECRET: ${AUTH_SECRET:-univalle-shop-dev-secret-cambiar}
+      AUTH_TOKEN_TTL_SECONDS: ${AUTH_TOKEN_TTL_SECONDS:-28800}
     networks: [backend, users-db]
     depends_on:
       users-mongo: { condition: service_healthy }
@@ -194,6 +196,7 @@ services:
       PAYMENTS_SERVICE_URL: http://payments:3000
       SEARCH_SERVICE_URL: http://search:3000
       RECOMMENDATIONS_SERVICE_URL: http://recommendations:3000
+      AUTH_SECRET: ${AUTH_SECRET:-univalle-shop-dev-secret-cambiar}
     networks: [backend]
     depends_on:
       users: { condition: service_healthy }

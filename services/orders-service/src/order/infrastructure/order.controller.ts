@@ -8,6 +8,7 @@ import {
   Inject,
   Param,
   Post,
+  Query,
 } from '@nestjs/common';
 import type { ExceptionFilter } from '@nestjs/common';
 import type { Response } from 'express';
@@ -16,6 +17,7 @@ import {
   CreateOrder,
   GetOrder,
   GetOrderEvents,
+  GetUserOrders,
   RebuildOrder,
 } from '../application/orders.js';
 import type { CreateOrderInput } from '../application/orders.js';
@@ -32,11 +34,15 @@ export class OrderController {
     @Inject(CreateOrder) private readonly createOrder: CreateOrder,
     @Inject(CancelOrder) private readonly cancelOrder: CancelOrder,
     @Inject(GetOrder) private readonly getOrder: GetOrder,
+    @Inject(GetUserOrders) private readonly getUserOrders: GetUserOrders,
     @Inject(GetOrderEvents) private readonly getEvents: GetOrderEvents,
     @Inject(RebuildOrder) private readonly rebuildOrder: RebuildOrder,
   ) {}
   @Post() @HttpCode(202) create(@Body() input: CreateOrderInput) {
     return this.createOrder.execute(input);
+  }
+  @Get() list(@Query('userId') userId: string) {
+    return this.getUserOrders.execute(userId);
   }
   @Post(':id/cancel') @HttpCode(202) cancel(
     @Param('id') id: string,
