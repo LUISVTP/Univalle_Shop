@@ -5,6 +5,7 @@ import type { Product, Profile, Session } from './api';
 import { catalogPhoto, isPhotoUrl } from './catalogPhotos';
 export type IconName =
   | 'search'
+  | 'snow'
   | 'bag'
   | 'grid'
   | 'receipt'
@@ -27,6 +28,12 @@ export function Icon({ name, size = 20 }: { name: IconName; size?: number }) {
       <>
         <circle cx="11" cy="11" r="7" />
         <path d="m20 20-4-4" />
+      </>
+    ),
+    snow: (
+      <>
+        <path d="M12 2v20M3.3 7l17.4 10M20.7 7 3.3 17" />
+        <path d="m9 4.5 3 2.5 3-2.5M9 19.5l3-2.5 3 2.5" />
       </>
     ),
     bag: (
@@ -114,9 +121,6 @@ export function ProductCard({
               referrerPolicy="no-referrer"
               onError={() => setFailedSrc(photo.src)}
             />
-            <span className="zoom-cue" aria-hidden="true">
-              <Icon name="search" size={16} />
-            </span>
           </button>
           <dialog
             className="photo-dialog"
