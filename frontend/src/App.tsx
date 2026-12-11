@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
-import { api, money } from './api';
+import { ApiError, api, money } from './api';
 import type { Product, Profile, Order, Payment } from './api';
 import { addToCart, cartTotal, load } from './cart';
 import type { CartLine } from './cart';
@@ -8,39 +8,106 @@ import { Icon, ProductCard, ProfileForm, PublishForm } from './components';
 import { FeaturedGallery } from './FeaturedGallery';
 import { CartFeedback, flightToCart } from './CartFeedback';
 import type { CartNotice } from './CartFeedback';
-type Receipt = { order: Order; payment?: Payment };
+import { PurchaseHistory, purchaseKey } from './PurchaseHistory';
+import type { Receipt } from './PurchaseHistory';
 type Tab = 'catalog' | 'orders' | 'profile' | 'publish';
+const customerPath = (profileId: string) => `/users/${profileId}`;
+const errorMessage = (error: unknown) =>
+  error instanceof Error ? error.message : 'No pudimos completar la operación.';
+
+async function orderHistory(
+  profileId: string,
+  signal?: AbortSignal,
+): Promise<Receipt[]> {
+  const path = customerPath(profileId);
+  const [orders, payments] = await Promise.all([
+    api<Order[]>(`${path}/orders`, undefined, signal),
+    api<Payment[]>(`${path}/payments`, undefined, signal),
+  ]);
+  const byOrder = new Map(
+    payments.map((payment) => [payment.orderId, payment]),
+  );
+  return orders.map((order) => ({ order, payment: byOrder.get(order.id) }));
+}
 export default function App() {
   const [tab, setTab] = useState<Tab>('catalog');
   const [profile, setProfile] = useState<Profile | null>(() =>
     load('uv-profile', null),
   );
-  const [cart, setCart] = useState<CartLine[]>(() => load('uv-cart', []));
-  const [receipts, setReceipts] = useState<Receipt[]>(() =>
-    load('uv-receipts', []),
+  const activeProfile = useRef(profile?.id);
+  const changeProfile = useCallback((next: Profile | null) => {
+    activeProfile.current = next?.id;
+    setProfile(next);
+  }, []);
+  const [guestCart, setGuestCart] = useState<CartLine[]>(() =>
+    load('uv-cart', []),
   );
+  const [savedCart, setSavedCart] = useState<{
+    userId: string;
+    lines: CartLine[];
+  }>();
+  const [receipts, setReceipts] = useState<Receipt[]>([]);
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const [historyError, setHistoryError] = useState('');
+  const [checkedAt, setCheckedAt] = useState<Record<string, string>>({});
+  const [checkingPurchase, setCheckingPurchase] = useState<string>();
   const [catalog, setCatalog] = useState<Product[]>([]);
   const [results, setResults] = useState<Product[] | null>(null);
   const [recommendations, setRecommendations] = useState<Product[]>([]);
   const [keywords, setKeywords] = useState('');
   const [query, setQuery] = useState('');
   const [maxPrice, setMaxPrice] = useState('');
-  const [message, setMessage] = useState('');
+  const [category, setCategory] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [cartChanging, setCartChanging] = useState(false);
   const [drawer, setDrawer] = useState(false);
   const [cartNotice, setCartNotice] = useState<CartNotice | null>(null);
   const cartTarget = useRef<HTMLSpanElement>(null);
   const noticeId = useRef(0);
+  const changingCart = useRef(false);
   const added = cartNotice?.kind === 'added' ? cartNotice : null;
   const searchActive = results !== null;
-  const products = results ?? catalog;
+  const categories = Array.from(
+    new Set(
+      catalog.flatMap((product) =>
+        product.category ? [product.category] : [],
+      ),
+    ),
+  ).sort((a, b) => a.localeCompare(b, 'es-CO'));
+  const products = (results ?? catalog).filter(
+    (product) => !category || product.category === category,
+  );
+  const profileId = profile?.id;
+  const cartReady = !profileId || savedCart?.userId === profileId;
+  const cart = profileId
+    ? cartReady
+      ? (savedCart?.lines ?? [])
+      : []
+    : guestCart;
+  const notify = useCallback(
+    (message: string, kind: 'error' | 'success' | 'info' = 'info') => {
+      setCartNotice({ id: ++noticeId.current, kind, message });
+    },
+    [],
+  );
+  const expireProfile = useCallback(() => {
+    changeProfile(null);
+    setTab('profile');
+    notify(
+      'Tu perfil anterior ya no está disponible. Recupera o crea un perfil para continuar.',
+    );
+  }, [changeProfile, notify]);
   useEffect(() => {
     if (!cartNotice) return;
     const timer = window.setTimeout(
       () => setCartNotice(null),
-      cartNotice.kind === 'added' ? 3000 : 6000,
+      cartNotice.kind === 'added'
+        ? 3000
+        : cartNotice.kind === 'error'
+          ? 9000
+          : 6500,
     );
     return () => window.clearTimeout(timer);
   }, [cartNotice]);
@@ -48,11 +115,8 @@ export default function App() {
     localStorage.setItem('uv-profile', JSON.stringify(profile));
   }, [profile]);
   useEffect(() => {
-    localStorage.setItem('uv-cart', JSON.stringify(cart));
-  }, [cart]);
-  useEffect(() => {
-    localStorage.setItem('uv-receipts', JSON.stringify(receipts));
-  }, [receipts]);
+    localStorage.setItem('uv-cart', JSON.stringify(guestCart));
+  }, [guestCart]);
   useEffect(() => {
     const c = new AbortController();
     void api<Product[]>('/products', undefined, c.signal)
@@ -68,22 +132,98 @@ export default function App() {
   useEffect(() => {
     setRecommendations([]);
     setKeywords('');
-    if (!profile) return;
+    setReceipts([]);
+    setCheckedAt({});
+    setHistoryError('');
+    setHistoryLoading(!!profileId);
+    setSavedCart(undefined);
+    if (!profileId) return;
     const c = new AbortController();
-    void api<{ items: Product[]; preferences: { keywords: string[] } }>(
-      `/recommendations/${profile.id}`,
-      undefined,
-      c.signal,
-    )
-      .then((r) => {
-        setRecommendations(r.items);
-        setKeywords(r.preferences.keywords.join(', '));
+    const path = customerPath(profileId);
+    void api<Profile>(path, undefined, c.signal)
+      .then(async () => {
+        const readCart = async () => {
+          try {
+            let lines = await api<CartLine[]>(
+              `${path}/cart`,
+              undefined,
+              c.signal,
+            );
+            const guest = load<CartLine[]>('uv-cart', []);
+            if (guest.length) {
+              let skipped = false;
+              for (const line of guest) {
+                if (line.orderId) continue;
+                try {
+                  lines = await api<CartLine[]>(
+                    `${path}/cart`,
+                    {
+                      productId: line.product.id,
+                      quantity: line.quantity,
+                      mode: 'merge',
+                    },
+                    c.signal,
+                  );
+                } catch (error) {
+                  if (
+                    !(error instanceof ApiError) ||
+                    ![404, 409].includes(error.status)
+                  )
+                    throw error;
+                  skipped = true;
+                }
+              }
+              if (c.signal.aborted) return;
+              setGuestCart([]);
+              if (skipped)
+                notify(
+                  'Algunos artículos del carrito anterior ya no están disponibles.',
+                );
+            }
+            if (!c.signal.aborted) setSavedCart({ userId: profileId, lines });
+          } catch (error) {
+            if (!c.signal.aborted) notify(errorMessage(error), 'error');
+          }
+        };
+        await Promise.allSettled([
+          readCart(),
+          orderHistory(profileId, c.signal)
+            .then((data) => {
+              if (!c.signal.aborted) setReceipts(data);
+            })
+            .catch((error) => {
+              if (!c.signal.aborted) setHistoryError(errorMessage(error));
+            })
+            .finally(() => {
+              if (!c.signal.aborted) setHistoryLoading(false);
+            }),
+          api<{ items: Product[]; preferences: { keywords: string[] } }>(
+            `/recommendations/${profileId}`,
+            undefined,
+            c.signal,
+          )
+            .then((r) => {
+              if (!c.signal.aborted) {
+                setRecommendations(r.items);
+                setKeywords(r.preferences.keywords.join(', '));
+              }
+            })
+            .catch((error) => {
+              if (!c.signal.aborted) notify(errorMessage(error), 'error');
+            }),
+        ]);
       })
-      .catch((e) => {
-        if (!c.signal.aborted) setMessage(`Recomendaciones: ${e.message}`);
+      .catch((error) => {
+        if (c.signal.aborted) return;
+        if (error instanceof ApiError && error.status === 404) expireProfile();
+        else {
+          setHistoryError(errorMessage(error));
+          setHistoryLoading(false);
+          notify(errorMessage(error), 'error');
+        }
       });
     return () => c.abort();
-  }, [profile]);
+  }, [profileId, expireProfile, notify]);
   async function refresh() {
     setLoading(true);
     setError('');
@@ -92,6 +232,7 @@ export default function App() {
       setResults(null);
       setQuery('');
       setMaxPrice('');
+      setCategory('');
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -106,122 +247,271 @@ export default function App() {
       const params = new URLSearchParams({ q: query });
       if (maxPrice) params.set('maxPrice', maxPrice);
       const result = await api<{ items: Product[] }>(`/search?${params}`);
-      setResults(result.items);
+      const current = new Map(
+        catalog.map((product) => [product.id, product.stock]),
+      );
+      setResults(
+        result.items.map((product) => ({
+          ...product,
+          stock: current.get(product.id) ?? product.stock,
+        })),
+      );
     } catch (e) {
       setError((e as Error).message);
     } finally {
       setLoading(false);
     }
   }
-  function add(product: Product, source: HTMLButtonElement) {
-    const id = ++noticeId.current;
-    setMessage('');
+  async function reloadStock() {
     try {
-      const next = addToCart(cart, product);
-      if (next === cart) return;
-      const quantity = next.find(
-        (line) => line.product.id === product.id,
-      )!.quantity;
-      setCart(next);
-      setCartNotice({
-        id,
-        kind: 'added',
-        productId: product.id,
-        name: product.name,
-        imageUrl: product.imageUrl,
-        quantity,
-        flight: flightToCart(source, cartTarget.current),
-      });
-    } catch (e) {
-      setCartNotice({ id, kind: 'error', message: (e as Error).message });
+      const next = await api<Product[]>('/products');
+      setCatalog(next);
+      const stock = new Map(next.map((product) => [product.id, product.stock]));
+      setResults(
+        (previous) =>
+          previous?.map((product) => ({
+            ...product,
+            stock: stock.get(product.id) ?? product.stock,
+          })) ?? null,
+      );
+      setRecommendations((previous) =>
+        previous.flatMap((product) => {
+          const quantity = stock.get(product.id);
+          return quantity === 0
+            ? []
+            : [{ ...product, stock: quantity ?? product.stock }];
+        }),
+      );
+    } catch {
+      // A completed checkout is independent of a failed catalog refresh.
+    }
+  }
+  async function changeCart(
+    product: Product,
+    quantity: number,
+    mode: 'set' | 'add',
+    source?: HTMLButtonElement,
+  ) {
+    if (changingCart.current || busy) return;
+    if (!cartReady) {
+      notify('El carrito del perfil aún se está sincronizando.');
+      return;
+    }
+    if (mode === 'add' && product.stock <= 0) return;
+    const flight = source && flightToCart(source, cartTarget.current);
+    changingCart.current = true;
+    setCartChanging(true);
+    try {
+      let lines: CartLine[];
+      if (profileId) {
+        lines = await api<CartLine[]>(`${customerPath(profileId)}/cart`, {
+          productId: product.id,
+          quantity,
+          mode,
+        });
+        setSavedCart({ userId: profileId, lines });
+      } else {
+        lines =
+          mode === 'add'
+            ? addToCart(guestCart, product)
+            : guestCart.flatMap((line) =>
+                line.product.id !== product.id
+                  ? [line]
+                  : quantity
+                    ? [{ ...line, quantity }]
+                    : [],
+              );
+        setGuestCart(lines);
+      }
+      if (mode === 'add') {
+        const line = lines.find((item) => item.product.id === product.id);
+        if (line)
+          setCartNotice({
+            id: ++noticeId.current,
+            kind: 'added',
+            productId: product.id,
+            name: product.name,
+            imageUrl: product.imageUrl,
+            quantity: line.quantity,
+            flight,
+          });
+      }
+    } catch (error) {
+      notify(errorMessage(error), 'error');
+    } finally {
+      changingCart.current = false;
+      setCartChanging(false);
     }
   }
   function remember(order: Order, payment?: Payment) {
-    setReceipts((current) => [
-      { order, payment },
-      ...current.filter((r) => r.order.id !== order.id),
-    ]);
+    setReceipts((current) =>
+      [
+        {
+          order,
+          payment:
+            payment ??
+            current.find((receipt) => receipt.order.id === order.id)?.payment,
+        },
+        ...current.filter((r) => r.order.id !== order.id),
+      ].sort(
+        (a, b) =>
+          b.order.createdAt.localeCompare(a.order.createdAt) ||
+          b.order.id.localeCompare(a.order.id),
+      ),
+    );
+  }
+  async function finishCart(userId: string, orderId: string) {
+    const lines = await api<CartLine[]>(`${customerPath(userId)}/cart/finish`, {
+      orderId,
+    });
+    setSavedCart({ userId, lines });
+  }
+  async function payOrder(userId: string, order: Order) {
+    remember(order);
+    const payment = await api<Payment>('/payments', {
+      orderId: order.id,
+      idempotencyKey: `checkout_${order.id}`,
+    });
+    remember(order, payment);
+    if (payment.status !== 'approved')
+      throw new Error(
+        'El simulador rechazó el pago. Puedes cancelar el pedido desde Mis pedidos.',
+      );
+    await finishCart(userId, order.id);
   }
   async function checkout() {
-    if (!profile) {
+    if (!profileId) {
       setDrawer(false);
       setTab('profile');
-      setMessage('Crea o recupera un perfil antes de continuar.');
+      notify('Crea o recupera un perfil para continuar.');
       return;
     }
+    if (changingCart.current || !cartReady) return;
     setBusy(true);
-    setMessage('');
     try {
-      for (const line of cart) {
-        const order = line.orderId
-          ? (await api<{ data: Order }[]>(`/orders/${line.orderId}/events`)).at(
-              -1,
-            )!.data
-          : await api<Order>('/orders', {
-              userId: profile.id,
-              productId: line.product.id,
-              quantity: line.quantity,
-            });
-        // Guardar el ID antes de pagar permite reintentar sin crear otro pedido.
-        setCart((current) => {
-          const next = current.map((l) =>
-            l.product.id === line.product.id ? { ...l, orderId: order.id } : l,
-          );
-          localStorage.setItem('uv-cart', JSON.stringify(next));
-          return next;
-        });
-        remember(order);
-        const payment = await api<Payment>('/payments', {
-          orderId: order.id,
-          idempotencyKey: `checkout_${order.id}`,
-        });
-        remember(order, payment);
-        if (payment.status !== 'approved')
-          throw new Error(
-            'El simulador rechazó el pago. Consulta el comprobante en Mis pedidos.',
-          );
-        setCart((current) =>
-          current.filter((l) => l.product.id !== line.product.id),
-        );
+      const prepared = await api<CartLine[]>(
+        `${customerPath(profileId)}/cart/purchase`,
+        {},
+      );
+      setSavedCart({ userId: profileId, lines: prepared });
+      if (!prepared.length) {
+        notify('El carrito ya está vacío.');
+        return;
       }
+      const selected = prepared.filter(
+        (line) => line.purchaseId || line.orderId,
+      );
+      if (!selected.length)
+        throw new Error('El carrito cambió. Vuelve a confirmar la compra.');
+      const orders: Order[] = [];
+      for (const line of selected) {
+        const order = await api<Order>(
+          `${customerPath(profileId)}/cart/checkout`,
+          { productId: line.product.id },
+        );
+        if (order.status === 'cancelled') await finishCart(profileId, order.id);
+        else {
+          remember(order);
+          orders.push(order);
+        }
+      }
+      for (const order of orders) await payOrder(profileId, order);
       setDrawer(false);
       setTab('orders');
-      setMessage(
-        'Compra de demostración terminada. No se realizó ningún cobro real.',
+      notify(
+        selected.length === prepared.length
+          ? 'Compra simulada completada'
+          : 'Compra procesada. Quedan artículos nuevos en el carrito.',
+        'success',
       );
-    } catch (e) {
-      setMessage((e as Error).message);
+    } catch (error) {
+      const lines = await api<CartLine[]>(
+        `${customerPath(profileId)}/cart`,
+      ).catch(() => null);
+      if (lines) setSavedCart({ userId: profileId, lines });
+      notify(errorMessage(error), 'error');
     } finally {
+      void reloadStock();
       setBusy(false);
     }
   }
-  async function consult(receipt: Receipt) {
+  async function consult(key: string) {
+    if (!profileId || busy) return;
     setBusy(true);
+    setCheckingPurchase(key);
     try {
-      const events = await api<{ data: Order }[]>(
-        `/orders/${receipt.order.id}/events`,
-      );
-      remember(events.at(-1)!.data, receipt.payment);
-      setMessage('Estado del pedido actualizado desde su historial.');
-    } catch (e) {
-      setMessage((e as Error).message);
+      const next = await orderHistory(profileId);
+      if (activeProfile.current !== profileId) return;
+      setReceipts(next);
+      if (!next.some((receipt) => purchaseKey(receipt.order) === key)) {
+        notify('La compra ya no aparece en tu historial.');
+        return;
+      }
+      const time = new Date().toLocaleTimeString('es-CO', {
+        hour: 'numeric',
+        minute: '2-digit',
+      });
+      setCheckedAt((current) => ({ ...current, [key]: time }));
+      notify('Estado de la compra actualizado', 'success');
+    } catch (error) {
+      notify(errorMessage(error), 'error');
     } finally {
+      setCheckingPurchase(undefined);
       setBusy(false);
     }
   }
   async function cancel(receipt: Receipt) {
+    if (!profileId) return;
     setBusy(true);
     try {
       const order = await api<Order>(`/orders/${receipt.order.id}/cancel`, {
         reason: 'Cancelado desde la interfaz de demostración',
       });
       remember(order, receipt.payment);
-      setCart((c) => c.filter((l) => l.orderId !== order.id));
-      setMessage('Pedido cancelado.');
-    } catch (e) {
-      setMessage((e as Error).message);
+      await finishCart(profileId, order.id);
+      notify('Pedido cancelado', 'success');
+    } catch (error) {
+      notify(errorMessage(error), 'error');
+    } finally {
+      void reloadStock();
+      setBusy(false);
+    }
+  }
+  async function resumePayment(order: Order) {
+    if (!profileId) return;
+    setBusy(true);
+    try {
+      await payOrder(profileId, order);
+      notify('Pago simulado aprobado', 'success');
+    } catch (error) {
+      notify(errorMessage(error), 'error');
     } finally {
       setBusy(false);
+    }
+  }
+  async function reloadHistory() {
+    if (!profileId) return;
+    setHistoryLoading(true);
+    setHistoryError('');
+    try {
+      const next = await orderHistory(profileId);
+      if (activeProfile.current === profileId) setReceipts(next);
+    } catch (error) {
+      if (activeProfile.current === profileId)
+        setHistoryError(errorMessage(error));
+    } finally {
+      if (activeProfile.current === profileId) setHistoryLoading(false);
+    }
+  }
+  async function reloadCart() {
+    if (!profileId) return;
+    try {
+      const lines = await api<CartLine[]>(`${customerPath(profileId)}/cart`);
+      if (activeProfile.current === profileId)
+        setSavedCart({ userId: profileId, lines });
+    } catch (error) {
+      if (activeProfile.current === profileId)
+        notify(errorMessage(error), 'error');
     }
   }
   async function saveInterests(event: FormEvent) {
@@ -239,11 +529,19 @@ export default function App() {
         `/recommendations/${profile.id}`,
       );
       setRecommendations(r.items);
-      setMessage(
-        'Intereses guardados. Tus recomendaciones están actualizadas.',
-      );
-    } catch (e) {
-      setMessage((e as Error).message);
+      notify('Intereses guardados. Recomendaciones actualizadas.', 'success');
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 404) {
+        try {
+          await api<Profile>(customerPath(profile.id));
+        } catch (profileError) {
+          if (profileError instanceof ApiError && profileError.status === 404) {
+            expireProfile();
+            return;
+          }
+        }
+      }
+      notify(errorMessage(error), 'error');
     } finally {
       setBusy(false);
     }
@@ -285,7 +583,6 @@ export default function App() {
         <button
           className="cart-button"
           onClick={() => {
-            setCartNotice(null);
             setDrawer(true);
           }}
         >
@@ -300,14 +597,6 @@ export default function App() {
         </button>
       </header>
       <main>
-        {message && (
-          <div className="feedback" role="status">
-            <span>{message}</span>
-            <button aria-label="Cerrar aviso" onClick={() => setMessage('')}>
-              ×
-            </button>
-          </div>
-        )}
         {tab === 'catalog' && (
           <>
             <section className="hero">
@@ -349,7 +638,7 @@ export default function App() {
                     aria-label="Buscar productos"
                     value={query}
                     onChange={(e) => setQuery(e.target.value)}
-                    placeholder="Buscar por nombre"
+                    placeholder="Buscar artículos"
                     maxLength={100}
                   />
                 </label>
@@ -377,6 +666,24 @@ export default function App() {
                   </button>
                 )}
               </form>
+              {categories.length > 0 && (
+                <div
+                  className="category-filters"
+                  aria-label="Categorías del catálogo"
+                  role="group"
+                >
+                  {['', ...categories].map((value) => (
+                    <button
+                      type="button"
+                      key={value}
+                      aria-pressed={category === value}
+                      onClick={() => setCategory(value)}
+                    >
+                      {value || 'Todas las categorías'}
+                    </button>
+                  ))}
+                </div>
+              )}
               {loading ? (
                 <div className="empty" role="status">
                   Buscando tus próximos hallazgos…
@@ -395,7 +702,10 @@ export default function App() {
                     <ProductCard
                       key={p.id}
                       product={p}
-                      onAdd={add}
+                      onAdd={(product, source) =>
+                        void changeCart(product, 1, 'add', source)
+                      }
+                      cartBusy={cartChanging || !cartReady || busy}
                       addedId={added?.productId === p.id ? added.id : undefined}
                     />
                   ))}
@@ -403,16 +713,16 @@ export default function App() {
               ) : (
                 <div className="empty">
                   <h3>
-                    {searchActive
+                    {searchActive || category
                       ? 'No encontramos coincidencias'
                       : 'Aún no hay productos'}
                   </h3>
                   <p>
-                    {searchActive
-                      ? 'Prueba con otro nombre o un precio mayor.'
+                    {searchActive || category
+                      ? 'Prueba otra categoría, palabra o rango de precio.'
                       : 'Publica el primer producto para compartirlo con la comunidad.'}
                   </p>
-                  {!searchActive && (
+                  {!searchActive && !category && (
                     <button
                       className="primary"
                       onClick={() => setTab('publish')}
@@ -439,7 +749,10 @@ export default function App() {
                     <ProductCard
                       key={p.id}
                       product={p}
-                      onAdd={add}
+                      onAdd={(product, source) =>
+                        void changeCart(product, 1, 'add', source)
+                      }
+                      cartBusy={cartChanging || !cartReady || busy}
                       addedId={added?.productId === p.id ? added.id : undefined}
                     />
                   ))}
@@ -468,12 +781,10 @@ export default function App() {
                   </p>
                   <button
                     className="secondary"
-                    disabled={busy}
+                    disabled={busy || cartChanging}
                     onClick={() => {
-                      setProfile(null);
-                      setCart([]);
-                      setReceipts([]);
-                      setMessage('Perfil desvinculado de este navegador.');
+                      changeProfile(null);
+                      notify('Perfil desvinculado de este navegador.');
                     }}
                   >
                     Cambiar de perfil
@@ -499,7 +810,7 @@ export default function App() {
                 </form>
               </div>
             ) : (
-              <ProfileForm onProfile={setProfile} report={setMessage} />
+              <ProfileForm onProfile={changeProfile} report={notify} />
             )}
           </section>
         )}
@@ -507,7 +818,7 @@ export default function App() {
           <section>
             <h1 className="page-title">Publicar un producto</h1>
             <PublishForm
-              report={setMessage}
+              report={notify}
               onPublished={() => {
                 void refresh();
                 setTab('catalog');
@@ -518,69 +829,57 @@ export default function App() {
         {tab === 'orders' && (
           <section>
             <span className="eyebrow">TUS COMPRAS EN LA COMUNIDAD</span>
-            <h1 className="page-title">Mis pedidos</h1>
-            <p className="muted">
-              Comprobantes de este navegador. Cada producto se procesa como un
-              pedido independiente.
-            </p>
-            {receipts.length ? (
-              <div className="receipt-list">
-                {receipts.map((r) => (
-                  <article key={r.order.id} className="panel receipt">
-                    <div>
-                      <span className="eyebrow">
-                        {new Date(r.order.createdAt).toLocaleDateString(
-                          'es-CO',
-                        )}
-                      </span>
-                      <h3>{r.order.productName}</h3>
-                      <p>
-                        {r.order.quantity} unidades · {money(r.order.total)}
-                      </p>
-                      <small className="mono">Pedido: {r.order.id}</small>
-                      {r.payment && (
-                        <small className="mono">
-                          Transacción: {r.payment.id}
-                        </small>
-                      )}
-                    </div>
-                    <div className="receipt-actions">
-                      <span className="pill">
-                        {r.order.status === 'cancelled'
-                          ? 'Cancelado'
-                          : r.payment?.status === 'approved'
-                            ? 'Pago simulado aprobado'
-                            : r.payment?.status === 'declined'
-                              ? 'Pago simulado rechazado'
-                              : 'Pendiente de pago'}
-                      </span>
-                      <button
-                        className="secondary"
-                        disabled={busy}
-                        onClick={() => void consult(r)}
-                      >
-                        Consultar estado
-                      </button>
-                      {r.payment?.status !== 'approved' &&
-                        r.order.status === 'created' && (
-                          <button
-                            className="text-button"
-                            disabled={busy}
-                            onClick={() => void cancel(r)}
-                          >
-                            Cancelar pedido
-                          </button>
-                        )}
-                    </div>
-                  </article>
-                ))}
+            <div className="order-heading">
+              <h1 className="page-title">Mis pedidos</h1>
+              {profile && (
+                <button
+                  className="secondary"
+                  disabled={busy || historyLoading}
+                  onClick={() => void reloadHistory()}
+                >
+                  Actualizar historial
+                </button>
+              )}
+            </div>
+            {historyLoading ? (
+              <div className="empty" role="status">
+                Cargando tus pedidos…
               </div>
+            ) : historyError ? (
+              <div className="empty error" role="alert">
+                <p>{historyError}</p>
+                <button
+                  className="secondary"
+                  onClick={() => void reloadHistory()}
+                >
+                  Reintentar
+                </button>
+              </div>
+            ) : receipts.length ? (
+              <PurchaseHistory
+                receipts={receipts}
+                checkedAt={checkedAt}
+                checking={checkingPurchase}
+                busy={busy}
+                onConsult={(key) => void consult(key)}
+                onPay={(order) => void resumePayment(order)}
+                onCancel={(receipt) => void cancel(receipt)}
+              />
             ) : (
               <div className="empty">
-                <h3>Aún no hay pedidos en este navegador</h3>
-                <p>Agrega un producto al carrito para comenzar.</p>
-                <button className="primary" onClick={() => setTab('catalog')}>
-                  Explorar productos
+                <h3>
+                  {profile ? 'Aún no tienes pedidos' : 'Consulta tus pedidos'}
+                </h3>
+                <p>
+                  {profile
+                    ? 'Agrega un producto al carrito para comenzar.'
+                    : 'Recupera tu perfil para ver el historial de compras.'}
+                </p>
+                <button
+                  className="primary"
+                  onClick={() => setTab(profile ? 'catalog' : 'profile')}
+                >
+                  {profile ? 'Explorar productos' : 'Ir a mi perfil'}
                 </button>
               </div>
             )}
@@ -592,7 +891,7 @@ export default function App() {
         <p>Proyecto académico · Desarrollo de Software 3</p>
         <small>Demostración: pagos simulados, sin cobros reales.</small>
       </footer>
-      <CartFeedback notice={cartNotice} />
+      <CartFeedback notice={cartNotice} onDismiss={() => setCartNotice(null)} />
       {drawer && (
         <div
           className="drawer-overlay"
@@ -638,7 +937,14 @@ export default function App() {
                 ×
               </button>
             </div>
-            {cart.length ? (
+            {!cartReady ? (
+              <div className="empty">
+                <p>El carrito del perfil se está sincronizando.</p>
+                <button className="secondary" onClick={() => void reloadCart()}>
+                  Cargar carrito
+                </button>
+              </div>
+            ) : cart.length ? (
               <>
                 <div className="cart-lines">
                   {cart.map((line) => (
@@ -652,23 +958,26 @@ export default function App() {
                             aria-label={`Cantidad de ${line.product.name}`}
                             type="number"
                             min="1"
-                            max={Math.min(line.product.stock, 100)}
+                            max={Math.min(
+                              catalog.find(
+                                (product) => product.id === line.product.id,
+                              )?.stock ?? line.product.stock,
+                              100,
+                            )}
                             value={line.quantity}
-                            disabled={busy || !!line.orderId}
+                            disabled={busy || cartChanging || !!line.orderId}
                             onChange={(e) => {
                               const n = Number(e.target.value);
+                              const product =
+                                catalog.find(
+                                  (item) => item.id === line.product.id,
+                                ) ?? line.product;
                               if (
                                 Number.isInteger(n) &&
                                 n >= 1 &&
-                                n <= Math.min(line.product.stock, 100)
+                                n <= Math.min(product.stock, 100)
                               )
-                                setCart((c) =>
-                                  c.map((l) =>
-                                    l.product.id === line.product.id
-                                      ? { ...l, quantity: n }
-                                      : l,
-                                  ),
-                                );
+                                void changeCart(product, n, 'set');
                             }}
                           />
                         </label>
@@ -679,11 +988,9 @@ export default function App() {
                         )}
                         <button
                           className="text-button"
-                          disabled={busy || !!line.orderId}
+                          disabled={busy || cartChanging || !!line.orderId}
                           onClick={() =>
-                            setCart((c) =>
-                              c.filter((l) => l.product.id !== line.product.id),
-                            )
+                            void changeCart(line.product, 0, 'set')
                           }
                         >
                           Quitar
@@ -703,14 +1010,9 @@ export default function App() {
                   Pago de demostración. Sin tarjetas ni cobros reales. El precio
                   final se confirma con el catálogo al crear cada pedido.
                 </p>
-                {message && (
-                  <p role="status" className="notice">
-                    {message}
-                  </p>
-                )}
                 <button
                   className="primary checkout"
-                  disabled={busy}
+                  disabled={busy || cartChanging}
                   onClick={() => void checkout()}
                 >
                   {busy

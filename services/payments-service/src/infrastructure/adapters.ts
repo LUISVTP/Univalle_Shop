@@ -3,25 +3,37 @@ import {
   OrderReader,
   PaymentProcessor,
 } from '../domain/payment.js';
-import type { Payment, OrderForPayment } from '../domain/payment.js';
+import type {
+  Payment,
+  OrderForPayment,
+  PaymentRecords,
+} from '../domain/payment.js';
 import { DomainError } from '../domain/errors.js';
 import type { Connection } from 'mongoose';
 import { getJson } from './http-json.js';
-export class MongoPayments extends PaymentRepository {
+type PaymentEntry = Payment | { orderId: string; blocked: true };
+export class MongoPayments extends PaymentRepository implements PaymentRecords {
   constructor(private readonly connection: Connection) {
     super();
   }
   private collection() {
-    return this.connection.db!.collection<Payment>('payments');
+    return this.connection.db!.collection<PaymentEntry>('payments');
   }
   async init() {
     await this.collection().createIndex({ orderId: 1 }, { unique: true });
+    await this.collection().createIndex({ userId: 1, createdAt: -1 });
   }
   async byOrder(orderId: string) {
-    return this.collection().findOne({ orderId }, { projection: { _id: 0 } });
+    return this.collection().findOne<Payment>(
+      { orderId, simulated: true },
+      { projection: { _id: 0 } },
+    );
   }
   async find(id: string) {
-    return this.collection().findOne({ id }, { projection: { _id: 0 } });
+    return this.collection().findOne<Payment>(
+      { id },
+      { projection: { _id: 0 } },
+    );
   }
   async save(payment: Payment): Promise<Payment> {
     try {
@@ -33,6 +45,27 @@ export class MongoPayments extends PaymentRepository {
       if (existing?.idempotencyKey === payment.idempotencyKey) return existing;
       throw new DomainError('conflict', 'El pedido ya tiene una transacción');
     }
+  }
+  async forUser(userId: string) {
+    return this.collection()
+      .find<Payment>({ userId, simulated: true }, { projection: { _id: 0 } })
+      .sort({ createdAt: -1 })
+      .toArray();
+  }
+  async block(orderId: string) {
+    let row;
+    try {
+      row = await this.collection().findOneAndUpdate(
+        { orderId },
+        { $setOnInsert: { orderId, blocked: true } },
+        { upsert: true, returnDocument: 'after' },
+      );
+    } catch (error) {
+      if ((error as { code?: number }).code !== 11000) throw error;
+      row = await this.collection().findOne({ orderId });
+    }
+    if (row && 'status' in row && row.status === 'approved')
+      throw new DomainError('conflict', 'El pedido ya tiene un pago aprobado');
   }
 }
 export class HttpOrders extends OrderReader {

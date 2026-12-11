@@ -1,6 +1,7 @@
 export class InvalidOrder extends Error {}
 export class OrderNotFound extends Error {}
 export class OrderConflict extends Error {}
+export class InventoryRejected extends OrderConflict {}
 export class ReferenceNotFound extends Error {}
 export class DependencyUnavailable extends Error {}
 
@@ -16,6 +17,8 @@ export interface OrderState {
   version: number;
   createdAt: string;
   cancellationReason?: string;
+  inventoryReserved?: boolean;
+  purchaseId?: string;
 }
 export interface OrderEvent {
   id: string;

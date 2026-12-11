@@ -23,7 +23,7 @@ node scripts/full-stack.mjs --smoke
 node scripts/full-stack.mjs
 ```
 
-El último comando mantiene una demo en **http://127.0.0.1:3207** y Gateway en http://127.0.0.1:3200. Crea productos y seis MongoDB temporales; imprime el ID del perfil de prueba. Recupera ese ID en Mi perfil o registra otro usuario. Ctrl+C detiene los procesos y elimina las bases temporales. El carrito y los comprobantes se guardan solo en este navegador.
+El último comando mantiene una demo en **http://127.0.0.1:3207** y Gateway en http://127.0.0.1:3200. Crea productos y seis MongoDB temporales e imprime el ID del perfil de prueba. Recupera ese ID en **Mi perfil** o registra otro usuario. El carrito, los pedidos y los intereses del perfil duran lo que dure la base temporal. El carrito de invitado se guarda en el navegador. Ctrl+C detiene los procesos y elimina las bases temporales. Usa `DEMO_PORT` si quieres iniciar la demo en otro puerto base.
 
 La demo local permite comprobar React y los seis servicios sin broker: pedidos conserva el outbox pendiente y la interfaz consulta los eventos. Para comprobar el circuito asíncrono completo se necesita Kafka o RabbitMQ, según la guía de patrones.
 
@@ -54,6 +54,6 @@ La alternativa RabbitMQ está en `compose.rabbitmq.yaml`. Ejecuta `node scripts/
 
 ## Alcance y pendientes
 
-Los pagos no cobran dinero ni reciben tarjetas. La recuperación del perfil por ID no autentica al usuario: faltan login, verificación de correo, roles y autorización. El carrito es local, crea un pedido por producto y no reserva inventario. Faltan historial completo por usuario, categorías/imágenes, gestión completa de perfiles y una saga que coordine pago, cancelación e inventario. React es una aplicación modular única, sin composición de microfrontends independientes.
+Los pagos son simulados. El perfil se recupera por ID y todavía requiere autenticación, verificación de correo, roles y autorización para un despliegue real. El carrito con perfil se guarda en MongoDB. El historial agrupa los artículos confirmados juntos en una compra y permite consultar sus pagos y estados. Pedidos conserva un registro por artículo para coordinar su reserva y cancelación con catálogo. Catálogo guarda categorías, descripciones e imágenes y reserva las unidades al aceptar el pedido. La cancelación de un pedido sin pago aprobado devuelve las unidades. React es una aplicación modular única.
 
 Búsqueda sincroniza bajo demanda cada 30 segundos hasta 100 productos del catálogo actual; recomendaciones utiliza coincidencias de palabras. Las guías señalan los límites y lo necesario para evolucionar estas implementaciones. También siguen pendientes SDD, evidencias de Jira y continuidad semanal de los avances reales de cada microservicio.

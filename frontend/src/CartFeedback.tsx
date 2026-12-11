@@ -14,7 +14,7 @@ export type CartNotice =
       quantity: number;
       flight?: Flight;
     }
-  | { id: number; kind: 'error'; message: string };
+  | { id: number; kind: 'error' | 'success' | 'info'; message: string };
 
 export function flightToCart(
   from: HTMLElement,
@@ -34,7 +34,13 @@ export function flightToCart(
   };
 }
 
-export function CartFeedback({ notice }: { notice: CartNotice | null }) {
+export function CartFeedback({
+  notice,
+  onDismiss,
+}: {
+  notice: CartNotice | null;
+  onDismiss?: () => void;
+}) {
   const [failedFlightId, setFailedFlightId] = useState<number>();
   const added = notice?.kind === 'added' ? notice : null;
   const photo = added && catalogPhoto(added);
@@ -69,20 +75,38 @@ export function CartFeedback({ notice }: { notice: CartNotice | null }) {
       )}
       <div className="cart-announcer" role="status" aria-atomic="true">
         {notice && (
-          <div className="cart-toast" key={notice.id}>
+          <div className={`cart-toast toast-${notice.kind}`} key={notice.id}>
             <span className="toast-symbol" aria-hidden="true">
-              {added ? <Icon name="check" /> : '!'}
+              {added || notice.kind === 'success' ? (
+                <Icon name="check" />
+              ) : notice.kind === 'info' ? (
+                'i'
+              ) : (
+                '!'
+              )}
             </span>
             <div>
-              <strong>
-                {added ? 'Añadido al carrito' : 'No se pudo añadir'}
-              </strong>
-              <span>
-                {added
-                  ? `${added.name} · En tu carrito: ${added.quantity}`
-                  : notice.kind === 'error' && notice.message}
-              </span>
+              {notice.kind === 'added' ? (
+                <>
+                  <strong>Añadido al carrito</strong>
+                  <span>
+                    {notice.name} · En tu carrito: {notice.quantity}
+                  </span>
+                </>
+              ) : (
+                <strong>{notice.message}</strong>
+              )}
             </div>
+            {onDismiss && (
+              <button
+                type="button"
+                className="toast-dismiss"
+                onClick={onDismiss}
+                aria-label="Cerrar aviso"
+              >
+                ×
+              </button>
+            )}
           </div>
         )}
       </div>

@@ -41,6 +41,90 @@ export class GatewayController {
   @Get('api/users/:id') user(@Param('id') id: string, @Res() res: Response) {
     return this.send('users', 'GET', `/users/${encodeURIComponent(id)}`, res);
   }
+  @Get('api/users/:id/orders') userOrders(
+    @Param('id') id: string,
+    @Res() res: Response,
+  ) {
+    return this.send(
+      'orders',
+      'GET',
+      `/users/${encodeURIComponent(id)}/orders`,
+      res,
+    );
+  }
+  @Get('api/users/:id/payments') userPayments(
+    @Param('id') id: string,
+    @Res() res: Response,
+  ) {
+    return this.send(
+      'payments',
+      'GET',
+      `/users/${encodeURIComponent(id)}/payments`,
+      res,
+    );
+  }
+  @Get('api/users/:id/cart') userCart(
+    @Param('id') id: string,
+    @Res() res: Response,
+  ) {
+    return this.send(
+      'orders',
+      'GET',
+      `/users/${encodeURIComponent(id)}/cart`,
+      res,
+    );
+  }
+  @Post('api/users/:id/cart') updateCart(
+    @Param('id') id: string,
+    @Body() body: unknown,
+    @Res() res: Response,
+  ) {
+    return this.send(
+      'orders',
+      'POST',
+      `/users/${encodeURIComponent(id)}/cart`,
+      res,
+      body,
+    );
+  }
+  @Post('api/users/:id/cart/purchase') preparePurchase(
+    @Param('id') id: string,
+    @Res() res: Response,
+  ) {
+    return this.send(
+      'orders',
+      'POST',
+      `/users/${encodeURIComponent(id)}/cart/purchase`,
+      res,
+      {},
+    );
+  }
+  @Post('api/users/:id/cart/checkout') checkoutCart(
+    @Param('id') id: string,
+    @Body() body: unknown,
+    @Res() res: Response,
+  ) {
+    return this.send(
+      'orders',
+      'POST',
+      `/users/${encodeURIComponent(id)}/cart/checkout`,
+      res,
+      body,
+    );
+  }
+  @Post('api/users/:id/cart/finish') finishCart(
+    @Param('id') id: string,
+    @Body() body: unknown,
+    @Res() res: Response,
+  ) {
+    return this.send(
+      'orders',
+      'POST',
+      `/users/${encodeURIComponent(id)}/cart/finish`,
+      res,
+      body,
+    );
+  }
   @Get('api/products/:id') product(
     @Param('id') id: string,
     @Res() res: Response,

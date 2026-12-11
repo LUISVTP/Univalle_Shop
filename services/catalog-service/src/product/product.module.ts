@@ -4,7 +4,7 @@ import { ProductQueryController } from './infrastructure/product-query.controlle
 import { Module } from '@nestjs/common';
 import { APP_FILTER } from '@nestjs/core';
 import { MongooseModule } from '@nestjs/mongoose';
-import { ProductRepository } from './domain/product.js';
+import { ProductInventory, ProductRepository } from './domain/product.js';
 import { CreateProduct, ListProducts } from './application/catalog.js';
 import {
   ProductDocument,
@@ -14,6 +14,7 @@ import {
 import {
   ProductController,
   ProductErrorFilter,
+  InventoryController,
 } from './infrastructure/product.controller.js';
 
 @Module({
@@ -22,9 +23,10 @@ import {
       { name: ProductDocument.name, schema: ProductSchema },
     ]),
   ],
-  controllers: [ProductController, ProductQueryController],
+  controllers: [ProductController, ProductQueryController, InventoryController],
   providers: [
     { provide: ProductReader, useExisting: ProductRepository },
+    { provide: ProductInventory, useExisting: ProductRepository },
     {
       provide: GetProduct,
       useFactory: (r: ProductReader) => new GetProduct(r),
