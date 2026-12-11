@@ -6,7 +6,7 @@ import { catalogPhoto } from './catalogPhotos';
 import { Icon } from './components';
 
 export function FeaturedGallery({ products }: { products: Product[] }) {
-  const [position, setPosition] = useState(0);
+  const [selectedId, setSelectedId] = useState<string>();
   const [broken, setBroken] = useState<Set<string>>(() => new Set());
   const gesture = useRef<{ x: number; y: number; pointer: number } | null>(
     null,
@@ -20,14 +20,16 @@ export function FeaturedGallery({ products }: { products: Product[] }) {
     .slice(0, 3);
   if (!collection.length) return null;
 
-  const index = position % collection.length;
+  const index = Math.max(
+    collection.findIndex(({ product }) => product.id === selectedId),
+    0,
+  );
   const featured = collection[index].product;
   const rotates = collection.length > 1;
-  const step = (direction: number) =>
-    setPosition(
-      (current) =>
-        (current + direction + collection.length) % collection.length,
-    );
+  function step(direction: number) {
+    const next = (index + direction + collection.length) % collection.length;
+    setSelectedId(collection[next].product.id);
+  }
 
   function startGesture(event: PointerEvent<HTMLDivElement>) {
     if (!rotates || !event.isPrimary || event.button !== 0) return;
