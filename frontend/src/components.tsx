@@ -87,10 +87,12 @@ export function ProductCard({
   product,
   onAdd,
   addedId,
+  cartBusy = false,
 }: {
   product: Product;
   onAdd: (p: Product, source: HTMLButtonElement) => void;
   addedId?: number;
+  cartBusy?: boolean;
 }) {
   const [failedSrc, setFailedSrc] = useState<string>();
   const photo = catalogPhoto(product);
@@ -153,19 +155,25 @@ export function ProductCard({
         </div>
       )}
       <div className="product-info">
+        {product.category && (
+          <span className="product-category">{product.category}</span>
+        )}
         <h3>{product.name}</h3>
         <span className={available ? 'stock-badge' : 'stock-badge sold-out'}>
           {available
             ? `${product.stock} ${product.stock === 1 ? 'disponible' : 'disponibles'}`
             : 'Agotado'}
         </span>
+        {product.description && (
+          <p className="product-description">{product.description}</p>
+        )}
         {product.reason && <p className="reason">{product.reason}</p>}
         <div className="product-bottom">
           <strong>{money(product.price)}</strong>
           <button
             aria-label={`Agregar ${product.name}`}
             className={addedId ? 'add-button is-added' : 'add-button'}
-            disabled={!available}
+            disabled={!available || cartBusy}
             onClick={(event) => onAdd(product, event.currentTarget)}
           >
             <span key={addedId ?? 'ready'} aria-hidden="true">
@@ -294,6 +302,8 @@ export function PublishForm({
         name: data.get('name'),
         price: Number(data.get('price')),
         stock: Number(data.get('stock')),
+        category: String(data.get('category') ?? '').trim(),
+        description: String(data.get('description') ?? '').trim(),
         imageUrl: photo || null,
       });
       form.reset();
@@ -318,6 +328,19 @@ export function PublishForm({
           required
           maxLength={150}
           placeholder="Ej. Cuaderno de cálculo"
+        />
+      </label>
+      <label>
+        Categoría
+        <input name="category" maxLength={60} placeholder="Ej. Papelería" />
+      </label>
+      <label>
+        Descripción
+        <textarea
+          name="description"
+          rows={3}
+          maxLength={500}
+          placeholder="Tamaño, estado u otros detalles del artículo"
         />
       </label>
       <div className="form-columns">

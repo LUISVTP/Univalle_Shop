@@ -3,6 +3,7 @@ export interface CartLine {
   product: Product;
   quantity: number;
   orderId?: string;
+  purchaseId?: string;
 }
 export function addToCart(cart: CartLine[], product: Product): CartLine[] {
   if (product.stock < 1) return cart;
