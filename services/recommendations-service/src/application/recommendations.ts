@@ -46,7 +46,11 @@ export class RecommendProducts {
       .filter((p) => p.stock > 0)
       .map((product) => {
         const matches = preferences.keywords.filter((word) =>
-          normalize(product.name).includes(word),
+          normalize(
+            [product.name, product.category, product.description]
+              .filter(Boolean)
+              .join(' '),
+          ).includes(word),
         );
         return {
           ...product,

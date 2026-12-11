@@ -22,13 +22,24 @@ export class CreateProduct {
     if (imageUrl !== null && !isProductImageUrl(imageUrl)) {
       throw new InvalidProduct("Usa un enlace HTTPS directo a la foto");
     }
+    const description = optionalText(input.description, 500, "La descripción");
+    const category = optionalText(input.category, 60, "La categoría");
     return this.repository.save({
       name: input.name.trim(),
       price: input.price,
       stock: input.stock,
       imageUrl,
+      ...(description && { description }),
+      ...(category && { category }),
     });
   }
+}
+
+function optionalText(value: unknown, limit: number, label: string) {
+  if (value === undefined) return undefined;
+  if (typeof value !== "string" || value.trim().length > limit)
+    throw new InvalidProduct(`${label} admite hasta ${limit} caracteres`);
+  return value.trim();
 }
 
 function isProductImageUrl(value: unknown): boolean {

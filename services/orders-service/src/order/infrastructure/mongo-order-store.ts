@@ -5,7 +5,13 @@ import type { Connection } from 'mongoose';
 import type { mongo } from 'mongoose';
 import { OrderConflict, evolve } from '../domain/order.js';
 import type { OrderEvent, OrderState } from '../domain/order.js';
-import { OrderEventStore, OrderViews, Outbox } from '../domain/ports.js';
+import {
+  OrderEventStore,
+  OrderHistory,
+  OrderViews,
+  Outbox,
+} from '../domain/ports.js';
+import type { InventoryJournal } from '../domain/ports.js';
 
 interface EventRecord {
   _id: string;
@@ -13,6 +19,8 @@ interface EventRecord {
   aggregateId: string;
   version: number;
   publishedAt: Date | null;
+  inventoryState?: 'pending' | 'committed' | 'rejected';
+  inventoryReleased?: boolean;
 }
 interface ViewRecord extends OrderState {
   _id: string;
@@ -27,7 +35,14 @@ function duplicate(error: unknown) {
 }
 
 @Injectable()
-export class MongoOrderStore implements OrderEventStore, Outbox, OnModuleInit {
+export class MongoOrderStore
+  implements
+    OrderEventStore,
+    OrderHistory,
+    Outbox,
+    InventoryJournal,
+    OnModuleInit
+{
   private readonly events: mongo.Collection<EventRecord>;
   constructor(@InjectConnection() connection: Connection) {
     this.events = connection.db!.collection<EventRecord>('order_events');
@@ -42,6 +57,13 @@ export class MongoOrderStore implements OrderEventStore, Outbox, OnModuleInit {
       aggregateId: 1,
       version: 1,
     });
+    await this.events.createIndex({
+      'event.data.userId': 1,
+      aggregateId: 1,
+      version: -1,
+    });
+    await this.events.createIndex({ inventoryState: 1 });
+    await this.events.createIndex({ inventoryReleased: 1 });
   }
   async append(event: OrderEvent) {
     try {
@@ -52,6 +74,8 @@ export class MongoOrderStore implements OrderEventStore, Outbox, OnModuleInit {
         aggregateId: event.aggregateId,
         version: event.version,
         publishedAt: null,
+        ...(event.type === 'OrderCancelled' &&
+          event.data.inventoryReserved && { inventoryReleased: false }),
       });
     } catch (error) {
       if (duplicate(error))
@@ -63,14 +87,20 @@ export class MongoOrderStore implements OrderEventStore, Outbox, OnModuleInit {
   }
   async load(id: string): Promise<OrderEvent[]> {
     const rows = await this.events
-      .find({ aggregateId: id })
+      .find({
+        aggregateId: id,
+        inventoryState: { $nin: ['pending', 'rejected'] },
+      })
       .sort({ version: 1 })
       .toArray();
     return rows.map((row) => row.event);
   }
   async pending(): Promise<OrderEvent[]> {
     const rows = await this.events
-      .find({ publishedAt: null })
+      .find({
+        publishedAt: null,
+        inventoryState: { $nin: ['pending', 'rejected'] },
+      })
       .sort({ aggregateId: 1, version: 1 })
       .limit(100)
       .toArray();
@@ -81,6 +111,70 @@ export class MongoOrderStore implements OrderEventStore, Outbox, OnModuleInit {
       { _id: id },
       { $set: { publishedAt: new Date() } },
     );
+  }
+  async stage(event: OrderEvent) {
+    const key = { aggregateId: event.aggregateId, version: 1 };
+    let row;
+    try {
+      row = await this.events.findOneAndUpdate(
+        key,
+        {
+          $setOnInsert: {
+            _id: event.id,
+            event,
+            ...key,
+            publishedAt: null,
+            inventoryState: 'pending',
+          },
+        },
+        { upsert: true, returnDocument: 'after' },
+      );
+    } catch (error) {
+      if (!duplicate(error)) throw error;
+      row = await this.events.findOne(key);
+    }
+    if (!row) throw new OrderConflict('No se pudo preparar el pedido');
+    return {
+      event: row.event,
+      state: row.inventoryState ?? ('committed' as const),
+    };
+  }
+  async resolveInventory(id: string, state: 'committed' | 'rejected') {
+    await this.events.updateOne(
+      { _id: id, inventoryState: 'pending' },
+      { $set: { inventoryState: state } },
+    );
+  }
+  async pendingInventory() {
+    const rows = await this.events
+      .find({
+        $or: [{ inventoryState: 'pending' }, { inventoryReleased: false }],
+      })
+      .limit(24)
+      .toArray();
+    return rows.map((row) => row.event);
+  }
+  async releaseInventory(id: string) {
+    await this.events.updateOne(
+      { _id: id, inventoryReleased: false },
+      { $set: { inventoryReleased: true } },
+    );
+  }
+  async forUser(userId: string) {
+    return this.events
+      .aggregate<OrderState>([
+        {
+          $match: {
+            'event.data.userId': userId,
+            inventoryState: { $nin: ['pending', 'rejected'] },
+          },
+        },
+        { $sort: { aggregateId: 1, version: -1 } },
+        { $group: { _id: '$aggregateId', order: { $first: '$event.data' } } },
+        { $replaceWith: '$order' },
+        { $sort: { createdAt: -1, id: -1 } },
+      ])
+      .toArray();
   }
 }
 

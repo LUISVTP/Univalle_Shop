@@ -6,6 +6,7 @@ import {
   CreateOrder,
   GetOrder,
   GetOrderEvents,
+  OrderInventory,
   RebuildOrder,
   RelayOutbox,
 } from './application/orders.js';
@@ -16,6 +17,9 @@ import {
   OrderViews,
   Outbox,
 } from './domain/ports.js';
+import { CartStore } from './domain/cart.js';
+import { CustomerOrders } from './application/cart.js';
+import { MongoCart } from './infrastructure/mongo-cart.js';
 import {
   MongoOrderStore,
   MongoOrderViews,
@@ -24,6 +28,7 @@ import { HttpOrderFacts } from './infrastructure/http-order-facts.js';
 import {
   OrderController,
   OrderErrorFilter,
+  CustomerOrdersController,
 } from './infrastructure/order.controller.js';
 import {
   BrokerEventPublisher,
@@ -32,19 +37,38 @@ import {
 import { BrokerTransport } from '../messaging/broker-transport.js';
 const clock = () => new Date().toISOString();
 @Module({
-  controllers: [OrderController],
+  controllers: [OrderController, CustomerOrdersController],
   providers: [
     MongoOrderStore,
     { provide: OrderEventStore, useExisting: MongoOrderStore },
     { provide: Outbox, useExisting: MongoOrderStore },
     { provide: OrderViews, useClass: MongoOrderViews },
+    { provide: CartStore, useClass: MongoCart },
     {
-      provide: OrderFacts,
+      provide: HttpOrderFacts,
       useFactory: () =>
         new HttpOrderFacts(
           process.env.USERS_SERVICE_URL ?? 'http://127.0.0.1:3001',
           process.env.CATALOG_SERVICE_URL ?? 'http://127.0.0.1:3002',
+          process.env.PAYMENTS_SERVICE_URL,
         ),
+    },
+    { provide: OrderFacts, useExisting: HttpOrderFacts },
+    {
+      provide: OrderInventory,
+      useFactory: (s: MongoOrderStore, f: HttpOrderFacts) =>
+        new OrderInventory(s, f),
+      inject: [MongoOrderStore, HttpOrderFacts],
+    },
+    {
+      provide: CustomerOrders,
+      useFactory: (
+        f: HttpOrderFacts,
+        s: MongoOrderStore,
+        c: CartStore,
+        o: CreateOrder,
+      ) => new CustomerOrders(f, s, s, c, o, f, randomUUID),
+      inject: [HttpOrderFacts, MongoOrderStore, CartStore, CreateOrder],
     },
     {
       provide: BrokerTransport,
@@ -57,14 +81,15 @@ const clock = () => new Date().toISOString();
     },
     {
       provide: CreateOrder,
-      useFactory: (s: OrderEventStore, f: OrderFacts) =>
-        new CreateOrder(s, f, randomUUID, clock),
-      inject: [OrderEventStore, OrderFacts],
+      useFactory: (s: OrderEventStore, f: OrderFacts, i: OrderInventory) =>
+        new CreateOrder(s, f, randomUUID, clock, i),
+      inject: [OrderEventStore, OrderFacts, OrderInventory],
     },
     {
       provide: CancelOrder,
-      useFactory: (s: OrderEventStore) => new CancelOrder(s, randomUUID, clock),
-      inject: [OrderEventStore],
+      useFactory: (s: OrderEventStore, i: OrderInventory) =>
+        new CancelOrder(s, randomUUID, clock, i),
+      inject: [OrderEventStore, OrderInventory],
     },
     {
       provide: GetOrder,

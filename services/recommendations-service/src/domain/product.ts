@@ -4,6 +4,8 @@ export interface Product {
   price: number;
   stock: number;
   imageUrl?: string | null;
+  description?: string;
+  category?: string;
 }
 export abstract class CatalogReader {
   abstract list(): Promise<Product[]>;

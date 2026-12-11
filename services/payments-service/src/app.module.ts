@@ -7,6 +7,7 @@ import { HealthController } from './health.controller.js';
 import { CreatePayment, GetPayment } from './application/payments.js';
 import {
   PaymentRepository,
+  PaymentRecords,
   OrderReader,
   PaymentProcessor,
 } from './domain/payment.js';
@@ -15,7 +16,10 @@ import {
   HttpOrders,
   SimulatedProcessor,
 } from './infrastructure/adapters.js';
-import { PaymentController } from './infrastructure/payment.controller.js';
+import {
+  PaymentController,
+  PaymentHistoryController,
+} from './infrastructure/payment.controller.js';
 import { ErrorFilter } from './infrastructure/error.filter.js';
 @Module({
   imports: [
@@ -27,7 +31,7 @@ import { ErrorFilter } from './infrastructure/error.filter.js';
       },
     }),
   ],
-  controllers: [HealthController, PaymentController],
+  controllers: [HealthController, PaymentController, PaymentHistoryController],
   providers: [
     { provide: APP_FILTER, useClass: ErrorFilter },
     {
@@ -39,6 +43,7 @@ import { ErrorFilter } from './infrastructure/error.filter.js';
       },
       inject: [getConnectionToken()],
     },
+    { provide: PaymentRecords, useExisting: PaymentRepository },
     {
       provide: OrderReader,
       useFactory: () =>

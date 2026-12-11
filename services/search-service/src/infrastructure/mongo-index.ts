@@ -19,7 +19,14 @@ export class MongoSearchIndex extends SearchIndex {
         products.map((p) => ({
           updateOne: {
             filter: { id: p.id },
-            update: { $set: { ...p, normalized: normalize(p.name) } },
+            update: {
+              $set: {
+                ...p,
+                normalized: normalize(
+                  [p.name, p.category, p.description].filter(Boolean).join(' '),
+                ),
+              },
+            },
             upsert: true,
           },
         })),
@@ -41,12 +48,16 @@ export class MongoSearchIndex extends SearchIndex {
       .sort({ name: 1, id: 1 })
       .limit(100)
       .toArray();
-    return rows.map(({ id, name, price, stock, imageUrl }) => ({
-      id,
-      name,
-      price,
-      stock,
-      imageUrl,
-    }));
+    return rows.map(
+      ({ id, name, price, stock, imageUrl, description, category }) => ({
+        id,
+        name,
+        price,
+        stock,
+        imageUrl,
+        description,
+        category,
+      }),
+    );
   }
 }
