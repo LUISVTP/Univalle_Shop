@@ -49,9 +49,11 @@ async function ready(url, child) {
   }
   throw new Error(`Not ready: ${url}\n${child.logs()}`);
 }
-async function call(base, path, method = 'GET', body) {
+async function call(base, path, method = 'GET', body, token) {
+  const headers = { 'content-type': 'application/json' };
+  if (token) headers.authorization = `Bearer ${token}`;
   const result = await fetch(`${base}${path}`, {
-    method, headers: { 'content-type': 'application/json' },
+    method, headers,
     body: body === undefined ? undefined : JSON.stringify(body),
     signal: AbortSignal.timeout(6000),
   });
@@ -90,6 +92,7 @@ try {
     PAYMENTS_SERVICE_URL:urls[3],SEARCH_SERVICE_URL:urls[4],RECOMMENDATIONS_SERVICE_URL:urls[5],
     EVENTS_ENABLED:'false',EVENT_TRANSPORT:'kafka',KAFKA_BROKERS:process.env.KAFKA_BROKERS??'127.0.0.1:1',
     SIMULATED_PAYMENT_OUTCOME:'approved',ALLOWED_EMAIL_DOMAIN:'correounivalle.edu.co',
+    AUTH_SECRET:'full-stack-integration-secret',AUTH_TOKEN_TTL_SECONDS:'28800',
   };
   const running=names.map((name,i)=>start(name,{...common,PORT:String(ports[i+1]),MONGODB_URI:databases[i].getUri(name.replaceAll('-','_'))}));
   const gatewayUrl=`http://127.0.0.1:${ports[0]}`;
@@ -101,9 +104,21 @@ try {
   let webLogs='';web.stdout.on('data',c=>{webLogs+=c;});web.stderr.on('data',c=>{webLogs+=c;});web.logs=()=>webLogs;children.push(web);
   const webUrl=`http://127.0.0.1:${ports[7]}`;
   await ready(webUrl,web);
-  const fromWeb=(path,method='GET',body)=>call(webUrl,path,method,body);
-  const userResult=await fromWeb('/api/users','POST',{name:'Comunidad Univalle',email:`demo${Date.now()}@correounivalle.edu.co`,password:crypto.randomUUID()});
+  const fromWeb=(path,method='GET',body,token)=>call(webUrl,path,method,body,token);
+  const email=`demo${Date.now()}@correounivalle.edu.co`;
+  // Credencial fija para que la demo local pueda iniciar sesión desde el navegador.
+  const password='DemoUnivalle2026!';
+  const userResult=await fromWeb('/api/users','POST',{name:'Comunidad Univalle',email,password});
   assert.equal(userResult.status,201);const user=userResult.body;
+  assert.equal((await fromWeb('/api/orders')).status,401);
+  assert.equal((await fromWeb('/api/auth/login','POST',{email:'demo@gmail.com',password})).status,400);
+  assert.equal((await fromWeb('/api/auth/login','POST',{email,password:'incorrecta'})).status,401);
+  const login=await fromWeb('/api/auth/login','POST',{email,password});
+  assert.equal(login.status,200);assert.equal(login.body.user.id,user.id);
+  const token=login.body.token;
+  const authMe=await fromWeb('/api/auth/me','GET',undefined,token);
+  assert.equal(authMe.status,200);assert.equal(authMe.body.email,email);
+  console.log('PASS auth: institutional login, signed session and protected routes');
   const samples=[
     ['Cuaderno de cálculo',12500,12,'cuaderno-calculo'],
     ['Café del Valle',18000,8,'cafe-valle'],
@@ -117,7 +132,7 @@ try {
   const products=[];
   for (const [name,price,stock,photo] of samples) {
     const imageUrl=`/catalogo/${photo}.jpg`;
-    const result=await fromWeb('/api/products','POST',{name,price,stock,imageUrl});
+    const result=await fromWeb('/api/products','POST',{name,price,stock,imageUrl},token);
     assert.equal(result.status,201);
     assert.equal(result.body.imageUrl,imageUrl);
     assert.ok((await fetch(`${webUrl}${imageUrl}`)).headers.get('content-type').includes('image/jpeg'));
@@ -133,25 +148,37 @@ try {
   assert.equal((await fromWeb('/api/search?maxPrice=invalid')).status,400);
   assert.equal((await fromWeb('/api/search?q=a&q=b')).status,400);
   console.log('PASS search: accents, price, literal regex and invalid query validation');
-  assert.equal((await fromWeb(`/api/recommendations/${user.id}/preferences`,'POST',{keywords:[' CÁFÉ ','cafe']})).status,201);
-  const suggested=await fromWeb(`/api/recommendations/${user.id}`);
+  assert.equal((await fromWeb(`/api/recommendations/${user.id}/preferences`,'POST',{keywords:[' CÁFÉ ','cafe']},token)).status,201);
+  const suggested=await fromWeb(`/api/recommendations/${user.id}`,'GET',undefined,token);
   assert.equal(suggested.status,200);assert.deepEqual(suggested.body.preferences.keywords,['cafe']);
   assert.equal(suggested.body.items[0].id,products[1].id);assert.ok(suggested.body.items.every(p=>p.stock>0));
   assert.equal(suggested.body.items[0].imageUrl,products[1].imageUrl);
-  assert.equal((await fromWeb(`/api/recommendations/${'f'.repeat(24)}`)).status,404);
+  assert.equal((await fromWeb(`/api/recommendations/${'f'.repeat(24)}`)).status,401);
+  assert.equal((await fromWeb(`/api/recommendations/${'f'.repeat(24)}`,'GET',undefined,token)).status,404);
   console.log('PASS recommendations: persisted preferences, ranking, stock and missing user');
-  const created=await fromWeb('/api/orders','POST',{userId:user.id,productId:products[0].id,quantity:2});
+  const created=await fromWeb('/api/orders','POST',{userId:'f'.repeat(24),productId:products[0].id,quantity:2},token);
   assert.equal(created.status,202);const order=created.body;
+  assert.equal(order.userId,user.id);
+  const listed=await fromWeb('/api/orders','GET',undefined,token);
+  assert.equal(listed.status,200);assert.ok(listed.body.some(item=>item.id===order.id));
   const paymentBody={orderId:order.id,idempotencyKey:`test_${order.id}`,amount:1};
-  const concurrent=await Promise.all([fromWeb('/api/payments','POST',paymentBody),fromWeb('/api/payments','POST',paymentBody)]);
+  const concurrent=await Promise.all([fromWeb('/api/payments','POST',paymentBody,token),fromWeb('/api/payments','POST',paymentBody,token)]);
   assert.ok(concurrent.every(r=>r.status===201),JSON.stringify(concurrent));
   assert.equal(concurrent[0].body.id,concurrent[1].body.id);assert.equal(concurrent[0].body.amount,25000);assert.equal(concurrent[0].body.simulated,true);
-  assert.equal((await fromWeb(`/api/payments/${concurrent[0].body.id}`)).status,200);
-  assert.equal((await fromWeb('/api/payments','POST',{...paymentBody,idempotencyKey:'different_key'})).status,409);
-  const another=await fromWeb('/api/orders','POST',{userId:user.id,productId:products[1].id,quantity:1});
-  assert.equal((await fromWeb(`/api/orders/${another.body.id}/cancel`,'POST',{reason:'Prueba de cancelación'})).status,202);
-  assert.equal((await fromWeb('/api/payments','POST',{orderId:another.body.id,idempotencyKey:'cancelled_order'})).status,409);
+  assert.equal((await fromWeb(`/api/payments/${concurrent[0].body.id}`,'GET',undefined,token)).status,200);
+  assert.equal((await fromWeb('/api/payments','POST',{...paymentBody,idempotencyKey:'different_key'},token)).status,409);
+  const another=await fromWeb('/api/orders','POST',{productId:products[1].id,quantity:1},token);
+  assert.equal((await fromWeb(`/api/orders/${another.body.id}/cancel`,'POST',{reason:'Prueba de cancelación'},token)).status,202);
+  assert.equal((await fromWeb('/api/payments','POST',{orderId:another.body.id,idempotencyKey:'cancelled_order'},token)).status,409);
+  const otherEmail=`otro${Date.now()}@correounivalle.edu.co`;
+  const otherPassword=crypto.randomUUID();
+  assert.equal((await fromWeb('/api/users','POST',{name:'Otra Persona',email:otherEmail,password:otherPassword})).status,201);
+  const otherLogin=await fromWeb('/api/auth/login','POST',{email:otherEmail,password:otherPassword});
+  assert.equal(otherLogin.status,200);
+  assert.equal((await fromWeb(`/api/orders/${order.id}`,'GET',undefined,otherLogin.body.token)).status,404);
+  assert.equal((await fromWeb(`/api/orders/${order.id}/events`,'GET',undefined,otherLogin.body.token)).status,404);
   console.log('PASS payments: server amount, concurrent idempotency, lookup and cancellation guard');
+  console.log('PASS orders: listing by session user and ownership isolation');
   for(let i=0;i<6;i++){const client=new MongoClient(databases[i].getUri());await client.connect();clients.push(client);}
   assert.equal(await clients[3].db('payments_service').collection('payments').countDocuments(),1);
   assert.equal(await clients[4].db('search_service').collection('product_index').countDocuments(),8);
@@ -160,7 +187,7 @@ try {
   console.log('PASS database-per-service: six independent MongoDB processes');
   if(smoke){await cleanup();console.log('PASS full-stack integration completed; temporary data cleaned');}
   else {
-    console.log(`READY React ${webUrl} | Gateway ${gatewayUrl} | demo user ID ${user.id}`);
+    console.log(`READY React ${webUrl} | Gateway ${gatewayUrl} | demo login ${email} / ${password}`);
     console.log('Seis bases temporales. Broker no incluido; outbox pendiente si no se configura KAFKA_BROKERS. Ctrl+C para terminar.');
     await new Promise((resolve,reject)=>{for(const child of children)child.once('exit',()=>{if(!closing)reject(new Error(child.logs()));});});
   }

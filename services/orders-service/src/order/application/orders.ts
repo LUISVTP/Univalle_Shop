@@ -113,14 +113,50 @@ export class CancelOrder {
   }
 }
 export class GetOrder {
-  constructor(private readonly views: OrderViews) {}
+  constructor(
+    private readonly views: OrderViews,
+    private readonly store: OrderEventStore,
+  ) {}
   async execute(id: string) {
-    const state = await this.views.find(id);
-    if (!state)
+    const projected = await this.views.find(id);
+    if (projected) return projected;
+    // Sin broker la proyección puede estar pendiente: se reconstruye del historial.
+    const events = await this.store.load(id);
+    if (!events.length)
       throw new OrderNotFound(
         'Pedido ausente en la proyección; si acaba de crearlo, reintente',
       );
+    const state = replay(events);
+    await this.views.rebuild(state);
     return state;
+  }
+}
+export class GetUserOrders {
+  constructor(
+    private readonly views: OrderViews,
+    private readonly store: OrderEventStore,
+  ) {}
+  async execute(userId: string) {
+    if (typeof userId !== 'string' || !/^[a-f0-9]{24}$/i.test(userId))
+      throw new InvalidOrder('Identificador de usuario inválido');
+    const states = new Map(
+      (await this.views.findByUser(userId)).map((state) => [state.id, state]),
+    );
+    // Une la proyección con el event store para no perder pedidos recientes.
+    const events = await this.store.loadUser(userId);
+    const grouped = new Map<string, typeof events>();
+    for (const event of events) {
+      const list = grouped.get(event.aggregateId) ?? [];
+      list.push(event);
+      grouped.set(event.aggregateId, list);
+    }
+    for (const history of grouped.values()) {
+      const state = replay(history);
+      states.set(state.id, state);
+    }
+    return [...states.values()].sort((a, b) =>
+      b.createdAt.localeCompare(a.createdAt),
+    );
   }
 }
 export class GetOrderEvents {

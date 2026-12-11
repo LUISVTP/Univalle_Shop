@@ -4,14 +4,14 @@ Tienda universitaria de demostración para Desarrollo de Software 3: **seis micr
 
 | Aplicación | Funcionalidad disponible |
 | --- | --- |
-| `services/user-services` | Registro con correo institucional, hash de contraseña y consulta de perfil. |
+| `services/user-services` | Registro e **inicio de sesión** con correo institucional, hash scrypt, token firmado y consulta de perfil. |
 | `services/catalog-service` | Crear, listar y consultar productos; consumidor de actividad de pedidos. |
-| `services/orders-service` | Crear/cancelar pedidos, historial de eventos y reconstrucción de vistas CQRS. |
+| `services/orders-service` | Crear/cancelar pedidos, historial de eventos, pedidos por usuario y reconstrucción de vistas CQRS. |
 | `services/payments-service` | Pagos **simulados**, importe obtenido de pedidos e idempotencia por pedido. |
 | `services/search-service` | Índice Mongo propio, búsqueda sin distinción de acentos y filtro de precio. |
 | `services/recommendations-service` | Intereses persistidos y sugerencias con razones explicables. |
-| `services/api-gateway` | Entrada REST `/api`, enrutamiento y agregación del resumen de pedidos. |
-| `frontend` | React: catálogo, búsqueda, publicación, perfil de demo, recomendaciones, carrito y comprobantes locales. |
+| `services/api-gateway` | Entrada REST `/api`, **validación de sesión**, autorización por dueño, enrutamiento y agregación. |
+| `frontend` | React: inicio de sesión, catálogo, búsqueda, publicación, perfil, seguimiento de pedidos, recomendaciones y carrito. |
 
 ## Probar localmente
 
@@ -23,9 +23,19 @@ node scripts/full-stack.mjs --smoke
 node scripts/full-stack.mjs
 ```
 
-El último comando mantiene una demo en **http://127.0.0.1:3207** y Gateway en http://127.0.0.1:3200. Crea productos y seis MongoDB temporales; imprime el ID del perfil de prueba. Recupera ese ID en Mi perfil o registra otro usuario. Ctrl+C detiene los procesos y elimina las bases temporales. El carrito y los comprobantes se guardan solo en este navegador.
+El último comando mantiene una demo en **http://127.0.0.1:3207** y Gateway en http://127.0.0.1:3200. Crea productos y seis MongoDB temporales; imprime el correo y la contraseña del usuario de prueba para iniciar sesión, o puedes registrar otro usuario institucional. Ctrl+C detiene los procesos y elimina las bases temporales. El carrito y los comprobantes de pago se guardan en este navegador; los pedidos se consultan al servidor con la sesión.
 
-La demo local permite comprobar React y los seis servicios sin broker: pedidos conserva el outbox pendiente y la interfaz consulta los eventos. Para comprobar el circuito asíncrono completo se necesita Kafka o RabbitMQ, según la guía de patrones.
+La demo local permite comprobar React y los seis servicios sin broker: pedidos conserva el outbox pendiente y la interfaz consulta los eventos. Las consultas puntuales y el listado por usuario reconstruyen el estado desde el historial cuando la proyección CQRS aún no se aplicó. Para comprobar el circuito asíncrono completo se necesita Kafka o RabbitMQ, según la guía de patrones.
+
+## Sesión, seguridad y seguimiento
+
+1. El usuario se registra con `POST /api/users` usando un correo `@correounivalle.edu.co`.
+2. `POST /api/auth/login` valida dominio y contraseña, y devuelve `{ token, user }`. El token es un JWT HS256 firmado por `user-services` con `AUTH_SECRET` (implementado con `node:crypto`, sin dependencias extra).
+3. El frontend envía `Authorization: Bearer <token>` en cada petición. El **API Gateway** valida firma, emisor y expiración antes de enrutar.
+4. Rutas protegidas: perfil (`/api/auth/me`, `/api/users/:id`), publicación, pedidos, pagos y recomendaciones. El Gateway impone que el `userId` sea el de la sesión y que cada pedido o pago pertenezca al usuario autenticado.
+5. `GET /api/orders` lista los pedidos del usuario y `GET /api/orders/:id/events` devuelve la línea de tiempo para el seguimiento. Ambas consultas se pueden probar desde **Mis pedidos**.
+
+`AUTH_SECRET` debe ser igual en `user-services` y `api-gateway`; `AUTH_TOKEN_TTL_SECONDS` define la vigencia (8 horas por defecto). En producción cambia el secreto y sirve el token preferiblemente en cookie `HttpOnly`. La verificación por correo con un proveedor real, los roles y la recuperación de contraseña siguen fuera del alcance de esta demo.
 
 ## Docker Compose
 
@@ -44,6 +54,7 @@ La alternativa RabbitMQ está en `compose.rabbitmq.yaml`. Ejecuta `node scripts/
 ## Documentación y demostración
 
 - [Seis servicios y React: instalación, código explicado, recorrido y límites](docs/SEIS-SERVICIOS-Y-REACT.md).
+- [Sesión, seguridad del Gateway y seguimiento de pedidos](docs/SEGURIDAD-Y-PEDIDOS.md).
 - [Verificación de esta ampliación](docs/VERIFICACION-SEIS-SERVICIOS.md).
 - [Postman: recorrido por los seis servicios](postman/UnivalleShop-seis-servicios.postman_collection.json).
 - [Patrones del primer avance: Aggregator, Chained, CQRS, Event Sourcing, Outbox, Kafka y RabbitMQ](docs/ENTREGA-1-PATRONES.md).
@@ -54,6 +65,6 @@ La alternativa RabbitMQ está en `compose.rabbitmq.yaml`. Ejecuta `node scripts/
 
 ## Alcance y pendientes
 
-Los pagos no cobran dinero ni reciben tarjetas. La recuperación del perfil por ID no autentica al usuario: faltan login, verificación de correo, roles y autorización. El carrito es local, crea un pedido por producto y no reserva inventario. Faltan historial completo por usuario, categorías/imágenes, gestión completa de perfiles y una saga que coordine pago, cancelación e inventario. React es una aplicación modular única, sin composición de microfrontends independientes.
+Los pagos no cobran dinero ni reciben tarjetas. El inicio de sesión y la autorización por usuario ya están implementados en el Gateway; todavía faltan verificación de correo con un proveedor real, roles/administración, recuperación de contraseña y refresh tokens. El carrito es local, crea un pedido por producto y no reserva inventario. Faltan categorías/imágenes, gestión completa de perfiles y una saga que coordine pago, cancelación e inventario. React es una aplicación modular única, sin composición de microfrontends independientes.
 
 Búsqueda sincroniza bajo demanda cada 30 segundos hasta 100 productos del catálogo actual; recomendaciones utiliza coincidencias de palabras. Las guías señalan los límites y lo necesario para evolucionar estas implementaciones. También siguen pendientes SDD, evidencias de Jira y continuidad semanal de los avances reales de cada microservicio.

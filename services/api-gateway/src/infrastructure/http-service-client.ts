@@ -17,6 +17,7 @@ export class HttpServiceClient extends ServiceClient {
     method: 'GET' | 'POST',
     path: string,
     body?: unknown,
+    headers?: Record<string, string>,
   ): Promise<ServiceResponse> {
     try {
       const url = new URL(path, this.urls[service]);
@@ -26,11 +27,11 @@ export class HttpServiceClient extends ServiceClient {
       };
       const response =
         method === 'GET'
-          ? await fetch(url, options)
+          ? await fetch(url, { ...options, headers })
           : await fetch(url, {
               ...options,
               method: 'POST',
-              headers: { 'content-type': 'application/json' },
+              headers: { 'content-type': 'application/json', ...headers },
               body: JSON.stringify(body),
             });
       const text = await response.text();

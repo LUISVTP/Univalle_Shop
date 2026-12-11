@@ -1,12 +1,24 @@
 import { AggregateOrder } from './application/aggregate-order.js';
 import { Module } from '@nestjs/common';
+import { APP_GUARD } from '@nestjs/core';
 import { ServiceClient } from './domain/service-client.js';
+import { SessionVerifier } from './domain/session.js';
 import { ForwardRequest } from './application/forward-request.js';
 import { HttpServiceClient } from './infrastructure/http-service-client.js';
 import { GatewayController } from './infrastructure/gateway.controller.js';
+import { AuthGuard } from './infrastructure/auth/auth.guard.js';
+import { HmacSessionVerifier } from './infrastructure/auth/hmac-session-verifier.js';
 @Module({
   controllers: [GatewayController],
   providers: [
+    {
+      provide: SessionVerifier,
+      useFactory: () =>
+        new HmacSessionVerifier(
+          process.env.AUTH_SECRET ?? 'univalle-shop-dev-secret-cambiar',
+        ),
+    },
+    { provide: APP_GUARD, useClass: AuthGuard },
     {
       provide: AggregateOrder,
       useFactory: (c: ServiceClient) => new AggregateOrder(c),

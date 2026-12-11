@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react';
 import type { FormEvent, ReactNode } from 'react';
 import { api, money } from './api';
-import type { Product, Profile } from './api';
+import type { Product, Profile, Session } from './api';
 import { catalogPhoto, isPhotoUrl } from './catalogPhotos';
 export type IconName =
   | 'search'
@@ -178,39 +178,48 @@ export function ProductCard({
     </article>
   );
 }
-export function ProfileForm({
-  onProfile,
+export function AuthScreen({
+  onSession,
   report,
 }: {
-  onProfile: (p: Profile) => void;
+  onSession: (session: Session) => void;
   report: (m: string) => void;
 }) {
   const [busy, setBusy] = useState(false);
-  async function register(event: FormEvent<HTMLFormElement>) {
+  async function login(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setBusy(true);
     const data = new FormData(event.currentTarget);
     try {
-      const p = await api<Profile>('/users', {
-        name: data.get('name'),
+      const session = await api<Session>('/auth/login', {
         email: data.get('email'),
         password: data.get('password'),
       });
-      onProfile(p);
-      report('Tu perfil de demostración fue creado.');
+      onSession(session);
+      report(`Bienvenido, ${session.user.name}.`);
     } catch (error) {
       report((error as Error).message);
     } finally {
       setBusy(false);
     }
   }
-  async function recover(event: FormEvent<HTMLFormElement>) {
+  async function register(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setBusy(true);
+    const form = event.currentTarget;
+    const data = new FormData(form);
+    const credentials = {
+      email: String(data.get('email')),
+      password: String(data.get('password')),
+    };
     try {
-      const id = String(new FormData(event.currentTarget).get('id')).trim();
-      onProfile(await api<Profile>(`/users/${encodeURIComponent(id)}`));
-      report('Perfil recuperado para esta demostración.');
+      await api<Profile>('/users', {
+        name: data.get('name'),
+        ...credentials,
+      });
+      const session = await api<Session>('/auth/login', credentials);
+      onSession(session);
+      report('Cuenta creada. Ya tienes una sesión iniciada.');
     } catch (error) {
       report((error as Error).message);
     } finally {
@@ -218,53 +227,85 @@ export function ProfileForm({
     }
   }
   return (
-    <div className="form-columns">
-      <form onSubmit={register} className="panel">
-        <h3>Crea tu perfil</h3>
-        <p>Usa tu correo @correounivalle.edu.co.</p>
-        <label>
-          Nombre
-          <input name="name" required maxLength={100} autoComplete="name" />
-        </label>
-        <label>
-          Correo institucional
-          <input name="email" type="email" required autoComplete="email" />
-        </label>
-        <label>
-          Contraseña
-          <input
-            name="password"
-            type="password"
-            required
-            minLength={12}
-            maxLength={128}
-            autoComplete="new-password"
-          />
-        </label>
-        <small>Mínimo 12 caracteres. No se guarda en este navegador.</small>
-        <button className="primary" disabled={busy}>
-          {busy ? 'Procesando…' : 'Crear perfil'}
-        </button>
-      </form>
-      <form onSubmit={recover} className="panel">
-        <h3>¿Ya creaste un perfil?</h3>
+    <section className="auth-shell">
+      <div className="auth-intro">
+        <span className="eyebrow">Universidad del Valle</span>
+        <h1>
+          Compra y vende <em>dentro del campus</em>
+        </h1>
         <p>
-          Puedes recuperar el perfil con su identificador para continuar la
-          demo.
+          El acceso está reservado a la comunidad universitaria. Inicia sesión
+          con tu correo @correounivalle.edu.co para entrar a la tienda.
         </p>
-        <label>
-          ID del usuario
-          <input name="id" required pattern="[a-fA-F0-9]{24}" />
-        </label>
-        <button className="secondary" disabled={busy}>
-          Recuperar perfil
-        </button>
-        <p className="notice">
-          Esta versión no incluye inicio de sesión ni verificación del correo.
-          Recuperar por ID no autentica al usuario.
-        </p>
-      </form>
-    </div>
+        <ul>
+          <li>Sesión firmada y protegida por el API Gateway.</li>
+          <li>Consulta el seguimiento de tus pedidos.</li>
+          <li>Administra tus intereses y recomendaciones.</li>
+        </ul>
+      </div>
+      <div className="form-columns auth-forms">
+        <form onSubmit={login} className="panel">
+          <h3>Iniciar sesión</h3>
+          <p>Usa el correo institucional con el que te registraste.</p>
+          <label>
+            Correo institucional
+            <input
+              name="email"
+              type="email"
+              required
+              autoComplete="email"
+              placeholder="nombre@correounivalle.edu.co"
+            />
+          </label>
+          <label>
+            Contraseña
+            <input
+              name="password"
+              type="password"
+              required
+              maxLength={128}
+              autoComplete="current-password"
+            />
+          </label>
+          <button className="primary" disabled={busy}>
+            {busy ? 'Verificando…' : 'Entrar a UnivalleShop'}
+          </button>
+        </form>
+        <form onSubmit={register} className="panel">
+          <h3>Crea tu cuenta</h3>
+          <p>Solo correos institucionales de la Universidad del Valle.</p>
+          <label>
+            Nombre
+            <input name="name" required maxLength={100} autoComplete="name" />
+          </label>
+          <label>
+            Correo institucional
+            <input
+              name="email"
+              type="email"
+              required
+              autoComplete="email"
+              placeholder="nombre@correounivalle.edu.co"
+            />
+          </label>
+          <label>
+            Contraseña
+            <input
+              name="password"
+              type="password"
+              required
+              minLength={12}
+              maxLength={128}
+              autoComplete="new-password"
+            />
+          </label>
+          <small>Mínimo 12 caracteres. No se guarda en este navegador.</small>
+          <button className="secondary" disabled={busy}>
+            {busy ? 'Procesando…' : 'Registrarme'}
+          </button>
+        </form>
+      </div>
+    </section>
   );
 }
 export function PublishForm({

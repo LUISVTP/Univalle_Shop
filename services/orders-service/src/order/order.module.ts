@@ -6,6 +6,7 @@ import {
   CreateOrder,
   GetOrder,
   GetOrderEvents,
+  GetUserOrders,
   RebuildOrder,
   RelayOutbox,
 } from './application/orders.js';
@@ -68,8 +69,14 @@ const clock = () => new Date().toISOString();
     },
     {
       provide: GetOrder,
-      useFactory: (v: OrderViews) => new GetOrder(v),
-      inject: [OrderViews],
+      useFactory: (v: OrderViews, s: OrderEventStore) => new GetOrder(v, s),
+      inject: [OrderViews, OrderEventStore],
+    },
+    {
+      provide: GetUserOrders,
+      useFactory: (v: OrderViews, s: OrderEventStore) =>
+        new GetUserOrders(v, s),
+      inject: [OrderViews, OrderEventStore],
     },
     {
       provide: GetOrderEvents,

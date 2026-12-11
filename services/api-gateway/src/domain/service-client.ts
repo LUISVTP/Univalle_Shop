@@ -12,5 +12,6 @@ export abstract class ServiceClient {
     method: 'GET' | 'POST',
     path: string,
     body?: unknown,
+    headers?: Record<string, string>,
   ): Promise<ServiceResponse>;
 }
