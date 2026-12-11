@@ -20,6 +20,10 @@ export abstract class PaymentRepository {
   abstract find(id: string): Promise<Payment | null>;
   abstract save(payment: Payment): Promise<Payment>;
 }
+export abstract class PaymentRecords {
+  abstract forUser(userId: string): Promise<Payment[]>;
+  abstract block(orderId: string): Promise<void>;
+}
 export abstract class OrderReader {
   abstract find(id: string): Promise<OrderForPayment>;
 }

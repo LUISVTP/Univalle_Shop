@@ -17,6 +17,7 @@ export interface OrderIntegrationEvent {
     version: number;
     createdAt: string;
     cancellationReason?: string;
+    purchaseId?: string;
   };
 }
 export function parseOrderEvent(raw: unknown): OrderIntegrationEvent {

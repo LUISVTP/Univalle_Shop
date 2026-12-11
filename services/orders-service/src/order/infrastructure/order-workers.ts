@@ -2,7 +2,7 @@ import { Inject, Injectable, Logger } from '@nestjs/common';
 import type { OnModuleInit, OnModuleDestroy } from '@nestjs/common';
 import { EventPublisher, OrderViews } from '../domain/ports.js';
 import type { OrderEvent } from '../domain/order.js';
-import { RelayOutbox } from '../application/orders.js';
+import { OrderInventory, RelayOutbox } from '../application/orders.js';
 import { BrokerTransport } from '../../messaging/broker-transport.js';
 import { parseOrderEvent } from '../../messaging/order-event.contract.js';
 
@@ -26,6 +26,7 @@ export class OrderWorkers implements OnModuleInit, OnModuleDestroy {
     @Inject(BrokerTransport) private readonly bus: BrokerTransport,
     @Inject(RelayOutbox) private readonly relay: RelayOutbox,
     @Inject(OrderViews) private readonly views: OrderViews,
+    @Inject(OrderInventory) private readonly inventory: OrderInventory,
   ) {}
   onModuleInit() {
     const tick = () => {
@@ -40,6 +41,7 @@ export class OrderWorkers implements OnModuleInit, OnModuleDestroy {
                 this.views.project(parseOrderEvent(raw)),
               ),
           this.relay.execute(),
+          this.inventory.retry(),
         ]);
         if (
           results.some((r) => r.status === 'rejected') &&

@@ -64,6 +64,7 @@ services:
       MONGODB_URI: mongodb://orders-mongo:27017/orders
       USERS_SERVICE_URL: http://users:3000
       CATALOG_SERVICE_URL: http://catalog:3000
+      PAYMENTS_SERVICE_URL: http://payments:3000
       EVENT_TRANSPORT: kafka
       KAFKA_BROKERS: kafka:9092
     networks: [backend, orders-db]

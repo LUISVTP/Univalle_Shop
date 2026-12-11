@@ -19,6 +19,7 @@ import {
   RebuildOrder,
 } from '../application/orders.js';
 import type { CreateOrderInput } from '../application/orders.js';
+import { CustomerOrders } from '../application/cart.js';
 import {
   DependencyUnavailable,
   InvalidOrder,
@@ -52,6 +53,44 @@ export class OrderController {
   }
   @Post(':id/rebuild') @HttpCode(200) rebuild(@Param('id') id: string) {
     return this.rebuildOrder.execute(id);
+  }
+}
+@Controller('users/:userId')
+export class CustomerOrdersController {
+  constructor(
+    @Inject(CustomerOrders) private readonly customer: CustomerOrders,
+  ) {}
+  @Get('orders') history(@Param('userId') userId: string) {
+    return this.customer.orders(userId);
+  }
+  @Get('cart') cart(@Param('userId') userId: string) {
+    return this.customer.lines(userId);
+  }
+  @Post('cart/purchase') preparePurchase(@Param('userId') userId: string) {
+    return this.customer.preparePurchase(userId);
+  }
+  @Post('cart') change(
+    @Param('userId') userId: string,
+    @Body()
+    input: {
+      productId: string;
+      quantity: number;
+      mode?: 'set' | 'add' | 'merge';
+    },
+  ) {
+    return this.customer.change(userId, input);
+  }
+  @Post('cart/checkout') checkout(
+    @Param('userId') userId: string,
+    @Body() input: { productId: string },
+  ) {
+    return this.customer.checkout(userId, input?.productId);
+  }
+  @Post('cart/finish') finish(
+    @Param('userId') userId: string,
+    @Body() input: { orderId: string },
+  ) {
+    return this.customer.finish(userId, input?.orderId);
   }
 }
 @Catch(
